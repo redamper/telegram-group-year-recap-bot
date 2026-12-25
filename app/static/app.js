@@ -1,0 +1,729 @@
+/* Telegram Group Year Recap - Browser UI Controller */
+
+const state = {
+  chats: [],
+  currentYear: new Date().getFullYear(),
+  selectedChatId: null,
+  selectedYear: new Date().getFullYear(),
+  status: null,
+  promptsData: null,
+  categories: [],
+  latestRecapContent: "",
+  recaps: [],
+};
+
+// ---- Helpers ----
+
+async function api(path, options = {}) {
+  const res = await fetch(path, options);
+  const contentType = res.headers.get("content-type") || "";
+  const data = contentType.includes("application/json") ? await res.json() : await res.text();
+  if (!res.ok) {
+    const msg = typeof data === "object" && data?.detail ? data.detail : String(data);
+    throw new Error(msg || `HTTP ${res.status}`);
+  }
+  return data;
+}
+
+function showToast(msg, isError = false) {
+  const el = document.getElementById("toast");
+  el.textContent = msg;
+  el.classList.toggle("error", isError);
+  el.classList.remove("hidden");
+  clearTimeout(showToast._timer);
+  showToast._timer = setTimeout(() => el.classList.add("hidden"), 4200);
+}
+
+function escapeHtml(str) {
+  return String(str ?? "")
+    .replaceAll("&", "&amp;")
+    .replaceAll("<", "&lt;")
+    .replaceAll(">", "&gt;")
+    .replaceAll('"', "&quot;");
+}
+
+function renderSimpleMarkdown(md) {
+  const lines = String(md || "").split("\n");
+  let html = "";
+  let inList = false;
+
+  const inline = (s) =>
+    escapeHtml(s)
+      .replace(/\*\*(.+?)\*\*/g, "<strong>$1</strong>")
+      .replace(/\*(.+?)\*/g, "<em>$1</em>")
+      .replace(/`([^`]+)`/g, "<code>$1</code>");
+
+  for (const raw of lines) {
+    const line = raw.trimEnd();
+    if (/^###\s+/.test(line)) {
+      if (inList) { html += "</ul>"; inList = false; }
+      html += `<h3>${inline(line.replace(/^###\s+/, ""))}</h3>`;
+    } else if (/^##\s+/.test(line)) {
+      if (inList) { html += "</ul>"; inList = false; }
+      html += `<h2>${inline(line.replace(/^##\s+/, ""))}</h2>`;
+    } else if (/^#\s+/.test(line)) {
+      if (inList) { html += "</ul>"; inList = false; }
+      html += `<h1>${inline(line.replace(/^#\s+/, ""))}</h1>`;
+    } else if (/^[-*]\s+/.test(line)) {
+      if (!inList) { html += "<ul>"; inList = true; }
+      html += `<li>${inline(line.replace(/^[-*]\s+/, ""))}</li>`;
+    } else if (/^>\s+/.test(line)) {
+      if (inList) { html += "</ul>"; inList = false; }
+      html += `<blockquote>${inline(line.replace(/^>\s+/, ""))}</blockquote>`;
+    } else if (line.trim() === "") {
+      if (inList) { html += "</ul>"; inList = false; }
+    } else {
+      if (inList) { html += "</ul>"; inList = false; }
+      html += `<p>${inline(line)}</p>`;
+    }
+  }
+  if (inList) html += "</ul>";
+  return html;
+}
+
+// ---- Navigation ----
+
+function switchTab(tabName) {
+  document.querySelectorAll(".nav-btn").forEach((b) => {
+    b.classList.toggle("active", b.dataset.tab === tabName);
+  });
+  document.querySelectorAll(".tab-panel").forEach((p) => {
+    p.classList.toggle("active", p.id === `tab-${tabName}`);
+  });
+}
+
+// ---- Loaders ----
+
+async function loadStatus() {
+  const status = await api("/api/status");
+  state.status = status;
+  state.currentYear = status.current_year;
+
+  // Sidebar pills
+  const botPill = document.getElementById("botStatusPill");
+  const botOnline = status.bot.running;
+  botPill.innerHTML = `
+    <span class="dot ${botOnline ? "online" : "offline"}"></span>
+    <span class="pill-text">Bot: ${botOnline ? "@" + escapeHtml(status.bot.bot_username || "running") : "Stopped"}</span>
+  `;
+
+  const llmPill = document.getElementById("llmStatusPill");
+  const llmOnline = status.llm.online;
+  llmPill.innerHTML = `
+    <span class="dot ${llmOnline ? "online" : "offline"}"></span>
+    <span class="pill-text">LLM: ${llmOnline ? escapeHtml(status.llm.active_model) : "Offline"}</span>
+  `;
+
+  // Badges in Settings & Recap
+  const botBadge = document.getElementById("botDetailBadge");
+  botBadge.textContent = botOnline ? `Running (@${status.bot.bot_username || "bot"})` : "Stopped";
+  botBadge.className = `badge ${botOnline ? "online" : "offline"}`;
+
+  const llmBadge = document.getElementById("llmDetailBadge");
+  llmBadge.textContent = llmOnline ? `Online (${status.llm.provider})` : "Offline";
+  llmBadge.className = `badge ${llmOnline ? "online" : "offline"}`;
+
+  document.getElementById("activeModelBadge").textContent = llmOnline
+    ? `Local ${status.llm.provider} online · ${status.llm.models.length} model(s) ready`
+    : `Local LLM offline (${status.llm.base_url}) — start Ollama to generate`;
+
+  // Model datalist
+  const dl = document.getElementById("installedModelsList");
+  const allModels = new Set([
+    ...(status.llm.models || []),
+    ...(status.llm.recommended_models || []).map((m) => m.name),
+  ]);
+  dl.innerHTML = [...allModels].map((m) => `<option value="${escapeHtml(m)}"></option>`).join("");
+
+  const modelInput = document.getElementById("recapModelInput");
+  if (!modelInput.value) modelInput.value = status.llm.active_model;
+
+  // Recommended RTX 4070 models grid
+  const recGrid = document.getElementById("recommendedModelsGrid");
+  recGrid.innerHTML = (status.llm.recommended_models || [])
+    .map(
+      (m) => `
+      <div class="rec-model-card" data-model="${escapeHtml(m.name)}">
+        <div class="rec-model-name">${escapeHtml(m.name)}</div>
+        <div class="rec-model-vram">${escapeHtml(m.tier)} · ${escapeHtml(m.vram)}</div>
+        <div class="rec-model-note">${escapeHtml(m.note)}</div>
+      </div>`
+    )
+    .join("");
+  recGrid.querySelectorAll(".rec-model-card").forEach((card) => {
+    card.addEventListener("click", () => {
+      document.getElementById("llmModelInput").value = card.dataset.model;
+      document.getElementById("recapModelInput").value = card.dataset.model;
+      showToast(`Selected model ${card.dataset.model}. Click "Save & Test LLM" to persist.`);
+    });
+  });
+}
+
+async function loadChats() {
+  const data = await api("/api/chats");
+  state.chats = data.chats || [];
+  state.currentYear = data.current_year || state.currentYear;
+
+  const chatSelect = document.getElementById("chatSelect");
+  if (state.chats.length === 0) {
+    chatSelect.innerHTML = `<option value="">No groups yet</option>`;
+    state.selectedChatId = null;
+    updateYearSelect([state.currentYear]);
+    document.getElementById("emptyState").classList.remove("hidden");
+    document.getElementById("dashboardContent").classList.add("hidden");
+    return;
+  }
+
+  chatSelect.innerHTML = state.chats
+    .map(
+      (c) =>
+        `<option value="${c.chat_id}">${escapeHtml(c.title)} (${c.total_messages} msgs)</option>`
+    )
+    .join("");
+
+  const stillExists = state.chats.some((c) => String(c.chat_id) === String(state.selectedChatId));
+  if (!stillExists) {
+    state.selectedChatId = state.chats[0].chat_id;
+  }
+  chatSelect.value = String(state.selectedChatId);
+
+  const activeChat = state.chats.find((c) => String(c.chat_id) === String(state.selectedChatId));
+  updateYearSelect(activeChat?.available_years || [state.currentYear]);
+
+  document.getElementById("emptyState").classList.add("hidden");
+  document.getElementById("dashboardContent").classList.remove("hidden");
+  await loadAnalytics();
+  await loadRecapHistory();
+}
+
+function updateYearSelect(years) {
+  const yearSelect = document.getElementById("yearSelect");
+  const list = years.length ? years : [state.currentYear];
+  yearSelect.innerHTML = list.map((y) => `<option value="${y}">${y}</option>`).join("");
+  if (!list.includes(Number(state.selectedYear))) {
+    state.selectedYear = list[0];
+  }
+  yearSelect.value = String(state.selectedYear);
+}
+
+async function loadAnalytics() {
+  if (!state.selectedChatId) return;
+  const data = await api(
+    `/api/chats/${state.selectedChatId}/analytics?year=${state.selectedYear}`
+  );
+  const ov = data.overview;
+
+  document.getElementById("periodBadge").textContent = `${data.period_start} → ${data.period_end}`;
+  document.getElementById("memberCountLabel").textContent = `${ov.active_members} active members`;
+
+  // KPIs
+  document.getElementById("kpiGrid").innerHTML = `
+    <div class="kpi-card">
+      <div class="kpi-label">Total Messages</div>
+      <div class="kpi-value">${ov.total_messages.toLocaleString()}</div>
+      <div class="kpi-sub">${ov.total_words.toLocaleString()} total words</div>
+    </div>
+    <div class="kpi-card">
+      <div class="kpi-label">Active Members</div>
+      <div class="kpi-value">${ov.active_members}</div>
+      <div class="kpi-sub">${ov.active_days} active days (${ov.avg_messages_per_active_day}/day)</div>
+    </div>
+    <div class="kpi-card">
+      <div class="kpi-label">Busiest Day</div>
+      <div class="kpi-value">${ov.busiest_day ? escapeHtml(ov.busiest_day.date) : "—"}</div>
+      <div class="kpi-sub">${ov.busiest_day ? ov.busiest_day.count + " messages" : "No activity"}</div>
+    </div>
+    <div class="kpi-card">
+      <div class="kpi-label">Peak Hour & Streak</div>
+      <div class="kpi-value">${ov.busiest_hour ? escapeHtml(ov.busiest_hour.hour) : "—"}</div>
+      <div class="kpi-sub">Longest streak: ${ov.longest_streak_days} days</div>
+    </div>
+  `;
+
+  // Monthly chart
+  renderBarChart(
+    document.getElementById("monthlyChart"),
+    data.monthly_activity.map((m) => ({ label: m.month, value: m.count })),
+    false
+  );
+
+  // Hourly chart
+  renderBarChart(
+    document.getElementById("hourlyChart"),
+    data.hourly_activity.map((h) => ({ label: h.hour.slice(0, 2), value: h.count })),
+    true
+  );
+
+  // Awards preview
+  const awardsGrid = document.getElementById("awardsGrid");
+  if (!data.awards_preview.length) {
+    awardsGrid.innerHTML = `<p class="muted">No messages in ${state.selectedYear} yet.</p>`;
+  } else {
+    awardsGrid.innerHTML = data.awards_preview
+      .map(
+        (a) => `
+        <div class="award-tile">
+          <div class="award-emoji">${escapeHtml(a.emoji)}</div>
+          <div>
+            <div class="award-title">${escapeHtml(a.title)}</div>
+            <div class="award-winner">${escapeHtml(a.winner)}</div>
+            <div class="award-detail">${escapeHtml(a.detail)}</div>
+          </div>
+        </div>`
+      )
+      .join("");
+  }
+
+  // Member leaderboard
+  const tbody = document.getElementById("memberTableBody");
+  tbody.innerHTML = data.members
+    .map(
+      (m, i) => `
+      <tr>
+        <td>${i + 1}</td>
+        <td>
+          <strong>${escapeHtml(m.display_name)}</strong>
+          ${m.username ? `<div class="muted">@${escapeHtml(m.username)}</div>` : ""}
+        </td>
+        <td>${m.message_count.toLocaleString()}</td>
+        <td>
+          <div class="share-bar">
+            <div class="share-track"><div class="share-fill" style="width:${m.share_pct}%"></div></div>
+            <span>${m.share_pct}%</span>
+          </div>
+        </td>
+        <td>${m.night_owl_count}</td>
+        <td>${m.podcast_total}</td>
+        <td>${m.meme_total}</td>
+        <td>${m.caps_count}</td>
+        <td>${m.longest_burst}</td>
+        <td>${escapeHtml((m.top_emojis || []).join(" ") || "—")}</td>
+      </tr>`
+    )
+    .join("");
+}
+
+function renderBarChart(container, items, compact) {
+  const maxVal = Math.max(...items.map((i) => i.value), 1);
+  container.innerHTML = items
+    .map((item, idx) => {
+      const pct = Math.max((item.value / maxVal) * 100, item.value > 0 ? 4 : 1);
+      const showLbl = !compact || idx % 3 === 0;
+      return `
+        <div class="bar-col" title="${escapeHtml(item.label)}: ${item.value} messages">
+          ${!compact && item.value > 0 ? `<div class="bar-val">${item.value}</div>` : ""}
+          <div class="bar-fill" style="height:${pct}%"></div>
+          <div class="bar-lbl">${showLbl ? escapeHtml(item.label) : ""}</div>
+        </div>`;
+    })
+    .join("");
+}
+
+// ---- Prompts & Categories ----
+
+async function loadPrompts() {
+  const data = await api("/api/prompts");
+  state.promptsData = data;
+  state.categories = data.categories || [];
+
+  document.getElementById("systemPromptInput").value = data.system_prompt || "";
+  document.getElementById("defaultLangSelect").value = data.language || "auto";
+  document.getElementById("recapLangSelect").value = data.language || "auto";
+  document.getElementById("effectivePromptPreview").textContent = data.effective_preview || "";
+
+  // Preset chips
+  const presetsBar = document.getElementById("presetsBar");
+  presetsBar.innerHTML = Object.entries(data.presets || {})
+    .map(
+      ([key, preset]) =>
+        `<button class="preset-chip" data-preset="${escapeHtml(key)}" title="${escapeHtml(
+          preset.description
+        )}">${escapeHtml(preset.name)}</button>`
+    )
+    .join("");
+
+  presetsBar.querySelectorAll(".preset-chip").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      const p = data.presets[btn.dataset.preset];
+      if (p) {
+        document.getElementById("systemPromptInput").value = p.prompt;
+        showToast(`Loaded preset: ${p.name}. Click "Save Prompt & Categories" to apply.`);
+      }
+    });
+  });
+
+  renderCategoriesList();
+}
+
+function renderCategoriesList() {
+  const list = document.getElementById("categoriesList");
+  list.innerHTML = state.categories
+    .map(
+      (cat, idx) => `
+      <div class="category-row" data-idx="${idx}">
+        <input type="checkbox" class="cat-enabled" ${cat.enabled ? "checked" : ""} />
+        <input type="text" class="cat-emoji" value="${escapeHtml(cat.emoji)}" maxlength="4" />
+        <input type="text" class="cat-title" value="${escapeHtml(cat.title)}" placeholder="Category title" />
+        <input type="text" class="cat-desc" value="${escapeHtml(cat.description)}" placeholder="How should the LLM judge this category?" />
+        <button class="btn btn-danger cat-remove" title="Remove">✕</button>
+      </div>`
+    )
+    .join("");
+
+  list.querySelectorAll(".category-row").forEach((row) => {
+    const idx = Number(row.dataset.idx);
+    row.querySelector(".cat-enabled").addEventListener("change", (e) => {
+      state.categories[idx].enabled = e.target.checked;
+    });
+    row.querySelector(".cat-emoji").addEventListener("input", (e) => {
+      state.categories[idx].emoji = e.target.value;
+    });
+    row.querySelector(".cat-title").addEventListener("input", (e) => {
+      state.categories[idx].title = e.target.value;
+    });
+    row.querySelector(".cat-desc").addEventListener("input", (e) => {
+      state.categories[idx].description = e.target.value;
+    });
+    row.querySelector(".cat-remove").addEventListener("click", () => {
+      state.categories.splice(idx, 1);
+      renderCategoriesList();
+    });
+  });
+}
+
+async function savePrompts() {
+  const system_prompt = document.getElementById("systemPromptInput").value.trim();
+  const language = document.getElementById("defaultLangSelect").value;
+  if (system_prompt.length < 10) {
+    showToast("System prompt is too short.", true);
+    return;
+  }
+  const updated = await api("/api/prompts", {
+    method: "PUT",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({
+      system_prompt,
+      categories: state.categories,
+      language,
+    }),
+  });
+  document.getElementById("effectivePromptPreview").textContent = updated.effective_preview || "";
+  document.getElementById("recapLangSelect").value = updated.language || "auto";
+  showToast("System prompt & categories saved!");
+}
+
+// ---- Settings ----
+
+async function loadSettings() {
+  const s = await api("/api/settings");
+  document.getElementById("llmBaseUrlInput").value = s.llm_base_url;
+  document.getElementById("llmModelInput").value = s.llm_model;
+  document.getElementById("llmNumCtxInput").value = s.llm_num_ctx;
+  document.getElementById("llmTempInput").value = s.llm_temperature;
+  document.getElementById("recapModelInput").value = s.llm_model;
+  document.getElementById("recapTempSlider").value = s.llm_temperature;
+  document.getElementById("tempValueLabel").textContent = s.llm_temperature;
+
+  document.getElementById("botTokenHint").textContent = s.telegram_bot_token_configured
+    ? `Saved token: ${s.telegram_bot_token_masked} (enter a new token to replace)`
+    : "No bot token saved yet.";
+}
+
+// ---- Recaps ----
+
+async function generateRecap() {
+  if (!state.selectedChatId) {
+    showToast("Select or load a Telegram group first.", true);
+    return;
+  }
+  const btn = document.getElementById("generateRecapBtn");
+  const spinner = document.getElementById("recapSpinner");
+  btn.disabled = true;
+  spinner.classList.remove("hidden");
+
+  try {
+    const model = document.getElementById("recapModelInput").value.trim() || null;
+    const temperature = parseFloat(document.getElementById("recapTempSlider").value);
+    const language = document.getElementById("recapLangSelect").value;
+
+    const result = await api(`/api/chats/${state.selectedChatId}/recap`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        year: Number(state.selectedYear),
+        model,
+        temperature,
+        language,
+      }),
+    });
+
+    displayRecap(result);
+    await loadRecapHistory();
+    showToast(`Generated ${result.year} Year Recap using ${result.model}!`);
+  } catch (err) {
+    showToast(err.message, true);
+  } finally {
+    btn.disabled = false;
+    spinner.classList.add("hidden");
+  }
+}
+
+function displayRecap(recap) {
+  state.latestRecapContent = recap.content || "";
+  document.getElementById("recapOutputCard").classList.remove("hidden");
+  document.getElementById("recapOutputTitle").textContent = `${recap.chat_title || "Group"} — ${recap.year} Year Recap`;
+  document.getElementById("recapOutputMeta").textContent = `Model: ${recap.model}${recap.created_at ? " · " + recap.created_at.slice(0, 19).replace("T", " ") + " UTC" : ""}`;
+  document.getElementById("recapMarkdownView").innerHTML = renderSimpleMarkdown(recap.content);
+}
+
+async function loadRecapHistory() {
+  const qs = state.selectedChatId ? `?chat_id=${state.selectedChatId}` : "";
+  const data = await api(`/api/recaps${qs}`);
+  state.recaps = data.recaps || [];
+  const container = document.getElementById("recapHistoryList");
+
+  if (!state.recaps.length) {
+    container.innerHTML = `<p class="muted">No saved recaps yet for this group.</p>`;
+    return;
+  }
+
+  container.innerHTML = state.recaps
+    .map(
+      (r, idx) => `
+      <div class="history-item" data-idx="${idx}">
+        <div>
+          <strong>${escapeHtml(r.chat_title || "Group")} (${r.year})</strong>
+          <div class="muted">Model: ${escapeHtml(r.model)} · ${escapeHtml(r.created_at.slice(0, 19).replace("T", " "))} UTC</div>
+        </div>
+        <span class="btn btn-secondary">View</span>
+      </div>`
+    )
+    .join("");
+
+  container.querySelectorAll(".history-item").forEach((el) => {
+    el.addEventListener("click", () => {
+      displayRecap(state.recaps[Number(el.dataset.idx)]);
+      window.scrollTo({ top: 0, behavior: "smooth" });
+    });
+  });
+}
+
+// ---- Wire Events ----
+
+function initEvents() {
+  document.querySelectorAll(".nav-btn").forEach((btn) => {
+    btn.addEventListener("click", () => switchTab(btn.dataset.tab));
+  });
+
+  document.querySelectorAll("[data-jump]").forEach((btn) => {
+    btn.addEventListener("click", () => switchTab(btn.dataset.jump));
+  });
+
+  document.getElementById("chatSelect").addEventListener("change", async (e) => {
+    state.selectedChatId = Number(e.target.value);
+    const activeChat = state.chats.find((c) => c.chat_id === state.selectedChatId);
+    updateYearSelect(activeChat?.available_years || [state.currentYear]);
+    await loadAnalytics();
+    await loadRecapHistory();
+  });
+
+  document.getElementById("yearSelect").addEventListener("change", async (e) => {
+    state.selectedYear = Number(e.target.value);
+    await loadAnalytics();
+  });
+
+  document.getElementById("refreshBtn").addEventListener("click", async () => {
+    await Promise.all([loadStatus(), loadChats()]);
+    showToast("Refreshed!");
+  });
+
+  document.getElementById("quickRecapBtn").addEventListener("click", () => {
+    switchTab("recap");
+    generateRecap();
+  });
+
+  document.getElementById("generateRecapBtn").addEventListener("click", generateRecap);
+
+  document.getElementById("recapTempSlider").addEventListener("input", (e) => {
+    document.getElementById("tempValueLabel").textContent = e.target.value;
+  });
+
+  document.getElementById("copyRecapBtn").addEventListener("click", async () => {
+    await navigator.clipboard.writeText(state.latestRecapContent);
+    showToast("Recap copied to clipboard!");
+  });
+
+  document.getElementById("downloadRecapBtn").addEventListener("click", () => {
+    const blob = new Blob([state.latestRecapContent], { type: "text/markdown;charset=utf-8" });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = `telegram-recap-${state.selectedYear}.md`;
+    a.click();
+    URL.revokeObjectURL(url);
+  });
+
+  document.getElementById("sendTelegramBtn").addEventListener("click", async () => {
+    if (!state.selectedChatId || !state.latestRecapContent) return;
+    try {
+      const res = await api(`/api/chats/${state.selectedChatId}/send-recap`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ content: state.latestRecapContent }),
+      });
+      showToast(`Sent recap to Telegram group (${res.chunks_sent} message(s))!`);
+    } catch (err) {
+      showToast(err.message, true);
+    }
+  });
+
+  // Prompt controls
+  document.getElementById("savePromptsBtn").addEventListener("click", () => {
+    savePrompts().catch((e) => showToast(e.message, true));
+  });
+
+  document.getElementById("resetPromptsBtn").addEventListener("click", async () => {
+    await api("/api/prompts/reset", { method: "POST" });
+    await loadPrompts();
+    showToast("Reset system prompt & funny categories to defaults.");
+  });
+
+  document.getElementById("addCategoryBtn").addEventListener("click", () => {
+    state.categories.push({
+      id: `custom_${Date.now()}`,
+      emoji: "🌟",
+      title: "Custom Category",
+      description: "Describe what metric or inside joke the LLM should award here.",
+      enabled: true,
+    });
+    renderCategoriesList();
+  });
+
+  // Bot settings
+  document.getElementById("saveBotTokenBtn").addEventListener("click", async () => {
+    const token = document.getElementById("botTokenInput").value.trim();
+    if (!token) {
+      showToast("Enter a Telegram Bot Token first.", true);
+      return;
+    }
+    try {
+      await api("/api/settings", {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ telegram_bot_token: token }),
+      });
+      document.getElementById("botTokenInput").value = "";
+      await loadSettings();
+      showToast("Bot token saved! Click Start Bot to connect.");
+    } catch (err) {
+      showToast(err.message, true);
+    }
+  });
+
+  document.getElementById("startBotBtn").addEventListener("click", async () => {
+    try {
+      const res = await api("/api/bot/start", { method: "POST" });
+      await loadStatus();
+      if (res.running) {
+        showToast(`Bot @${res.bot_username} is now running!`);
+      } else {
+        showToast(res.last_error || "Bot failed to start.", true);
+      }
+    } catch (err) {
+      showToast(err.message, true);
+    }
+  });
+
+  document.getElementById("stopBotBtn").addEventListener("click", async () => {
+    await api("/api/bot/stop", { method: "POST" });
+    await loadStatus();
+    showToast("Telegram bot stopped.");
+  });
+
+  // LLM settings
+  document.getElementById("saveLlmBtn").addEventListener("click", async () => {
+    try {
+      await api("/api/settings", {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          llm_base_url: document.getElementById("llmBaseUrlInput").value.trim(),
+          llm_model: document.getElementById("llmModelInput").value.trim(),
+          llm_num_ctx: Number(document.getElementById("llmNumCtxInput").value),
+          llm_temperature: Number(document.getElementById("llmTempInput").value),
+        }),
+      });
+      await loadSettings();
+      await loadStatus();
+      showToast(
+        state.status?.llm?.online
+          ? `Connected to local ${state.status.llm.provider}!`
+          : "Settings saved, but local LLM server appears offline.",
+        !state.status?.llm?.online
+      );
+    } catch (err) {
+      showToast(err.message, true);
+    }
+  });
+
+  // Import JSON
+  document.getElementById("uploadJsonBtn").addEventListener("click", async () => {
+    const fileInput = document.getElementById("jsonFileInput");
+    if (!fileInput.files.length) {
+      showToast("Choose a Telegram Desktop result.json file first.", true);
+      return;
+    }
+    const fd = new FormData();
+    fd.append("file", fileInput.files[0]);
+    const yf = document.getElementById("importYearFilter").value.trim();
+    if (yf) fd.append("year_filter", yf);
+
+    try {
+      const res = await api("/api/import/telegram-json", { method: "POST", body: fd });
+      showToast(`Imported ${res.total_messages_imported} messages across ${res.chats.length} chat(s)!`);
+      fileInput.value = "";
+      await loadChats();
+      switchTab("dashboard");
+    } catch (err) {
+      showToast(err.message, true);
+    }
+  });
+
+  // Demo group
+  const loadDemo = async () => {
+    try {
+      const res = await api("/api/demo/load", { method: "POST" });
+      state.selectedChatId = res.chat_id;
+      state.selectedYear = res.year;
+      await loadChats();
+      switchTab("dashboard");
+      showToast(`Loaded demo group (${res.messages_created} messages for ${res.year})!`);
+    } catch (err) {
+      showToast(err.message, true);
+    }
+  };
+  document.getElementById("loadDemoEmptyBtn").addEventListener("click", loadDemo);
+  document.getElementById("loadDemoSettingsBtn").addEventListener("click", loadDemo);
+
+  document.getElementById("deleteChatBtn").addEventListener("click", async () => {
+    if (!state.selectedChatId) return;
+    if (!confirm("Delete the currently selected group and all its stored messages?")) return;
+    await api(`/api/chats/${state.selectedChatId}`, { method: "DELETE" });
+    state.selectedChatId = null;
+    await loadChats();
+    showToast("Group deleted.");
+  });
+}
+
+// ---- Boot ----
+
+async function boot() {
+  initEvents();
+  try {
+    await Promise.all([loadStatus(), loadSettings(), loadPrompts(), loadChats()]);
+  } catch (err) {
+    showToast(`Startup error: ${err.message}`, true);
+  }
+}
+
+boot();

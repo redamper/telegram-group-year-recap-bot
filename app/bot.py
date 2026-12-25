@@ -1,0 +1,293 @@
+"""Telegram Bot listener and command handler powered by python-telegram-bot."""
+
+from __future__ import annotations
+
+import logging
+from datetime import datetime, timezone
+from typing import Any, Awaitable, Callable
+
+from telegram import Message, Update
+from telegram.ext import (
+    Application,
+    CommandHandler,
+    ContextTypes,
+    MessageHandler,
+    filters,
+)
+
+from app.analytics import compute_year_analytics
+from app.database import Database
+
+logger = logging.getLogger(__name__)
+
+TELEGRAM_MAX_MESSAGE_LEN = 4000
+
+
+def split_telegram_text(text: str, max_len: int = TELEGRAM_MAX_MESSAGE_LEN) -> list[str]:
+    """Split long recaps cleanly on paragraph or newline boundaries for Telegram's 4096-char limit."""
+    text = text.strip()
+    if len(text) <= max_len:
+        return [text]
+
+    chunks: list[str] = []
+    remaining = text
+    while len(remaining) > max_len:
+        cut = remaining.rfind("\n\n", 0, max_len)
+        if cut < max_len // 3:
+            cut = remaining.rfind("\n", 0, max_len)
+        if cut < max_len // 3:
+            cut = max_len
+        chunks.append(remaining[:cut].strip())
+        remaining = remaining[cut:].strip()
+    if remaining:
+        chunks.append(remaining)
+    return chunks
+
+
+def _extract_message_type(msg: Message) -> tuple[str, str | None]:
+    if msg.voice:
+        return "voice", None
+    if msg.video_note:
+        return "video_note", None
+    if msg.sticker:
+        return "sticker", msg.sticker.emoji
+    if msg.animation:
+        return "animation", None
+    if msg.photo:
+        return "photo", None
+    if msg.video:
+        return "video", None
+    if msg.document:
+        return "document", None
+    return "text", None
+
+
+def _extract_forward_label(msg: Message) -> str | None:
+    origin = getattr(msg, "forward_origin", None)
+    if origin is None:
+        return None
+    sender_user = getattr(origin, "sender_user", None)
+    if sender_user:
+        return sender_user.full_name
+    sender_name = getattr(origin, "sender_user_name", None)
+    if sender_name:
+        return str(sender_name)
+    chat = getattr(origin, "chat", None)
+    if chat and getattr(chat, "title", None):
+        return str(chat.title)
+    return "forwarded"
+
+
+class TelegramBotManager:
+    """Manages the lifecycle of the Telegram bot inside the FastAPI asyncio event loop."""
+
+    def __init__(
+        self,
+        db: Database,
+        recap_generator: Callable[[int, int], Awaitable[dict[str, Any]]],
+    ) -> None:
+        self.db = db
+        self.recap_generator = recap_generator
+        self._app: Application | None = None
+        self._running: bool = False
+        self._bot_username: str | None = None
+        self._last_error: str | None = None
+        self._token: str = ""
+
+    @property
+    def status(self) -> dict[str, Any]:
+        return {
+            "running": self._running,
+            "configured": bool(self._token),
+            "bot_username": self._bot_username,
+            "last_error": self._last_error,
+        }
+
+    async def start(self, token: str) -> dict[str, Any]:
+        token = token.strip()
+        self._token = token
+        if not token:
+            self._last_error = "No TELEGRAM_BOT_TOKEN configured."
+            return self.status
+
+        if self._running:
+            await self.stop()
+
+        try:
+            app = Application.builder().token(token).build()
+            app.add_handler(CommandHandler("start", self._cmd_status))
+            app.add_handler(CommandHandler("recap_status", self._cmd_status))
+            app.add_handler(CommandHandler("stats", self._cmd_stats))
+            app.add_handler(CommandHandler("recap", self._cmd_recap))
+            app.add_handler(
+                MessageHandler(
+                    filters.ChatType.GROUPS & (~filters.COMMAND),
+                    self._on_group_message,
+                )
+            )
+
+            await app.initialize()
+            me = await app.bot.get_me()
+            self._bot_username = me.username
+            await app.start()
+            if app.updater:
+                await app.updater.start_polling(
+                    allowed_updates=["message", "edited_message"],
+                    drop_pending_updates=False,
+                )
+
+            self._app = app
+            self._running = True
+            self._last_error = None
+            logger.info("Telegram bot @%s started.", self._bot_username)
+        except Exception as exc:
+            self._running = False
+            self._app = None
+            self._bot_username = None
+            self._last_error = str(exc)
+            logger.exception("Failed to start Telegram bot")
+
+        return self.status
+
+    async def stop(self) -> dict[str, Any]:
+        if self._app is not None:
+            try:
+                if self._app.updater and self._app.updater.running:
+                    await self._app.updater.stop()
+                await self._app.stop()
+                await self._app.shutdown()
+            except Exception as exc:
+                logger.warning("Error stopping Telegram bot: %s", exc)
+            finally:
+                self._app = None
+                self._running = False
+        return self.status
+
+    async def send_recap_to_chat(self, chat_id: int, content: str) -> int:
+        """Send a generated recap directly to a Telegram group in clean chunks."""
+        if not self._running or self._app is None:
+            raise RuntimeError("Telegram bot is not running. Start the bot with a valid token first.")
+
+        chunks = split_telegram_text(content)
+        for chunk in chunks:
+            await self._app.bot.send_message(chat_id=chat_id, text=chunk)
+        return len(chunks)
+
+    # ---- Telegram Handlers ----
+
+    async def _on_group_message(self, update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+        msg = update.effective_message
+        chat = update.effective_chat
+        user = update.effective_user
+        if not msg or not chat or not user:
+            return
+        if user.is_bot:
+            return
+
+        text = (msg.text or msg.caption or "").strip()
+        msg_type, media_emoji = _extract_message_type(msg)
+        reply_to = msg.reply_to_message.message_id if msg.reply_to_message else None
+        forwarded_from = _extract_forward_label(msg)
+        sent_at = msg.date or datetime.now(timezone.utc)
+
+        self.db.save_message(
+            chat_id=chat.id,
+            message_id=msg.message_id,
+            user_id=str(user.id),
+            user_display_name=user.full_name or user.username or str(user.id),
+            username=user.username,
+            text=text,
+            message_type=msg_type,
+            media_emoji=media_emoji,
+            reply_to_message_id=reply_to,
+            forwarded_from=forwarded_from,
+            reactions_count=0,
+            sent_at=sent_at,
+            chat_title=chat.title or f"Group {chat.id}",
+            chat_type=str(chat.type),
+            is_bot=bool(user.is_bot),
+        )
+
+    async def _cmd_status(self, update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+        chat = update.effective_chat
+        msg = update.effective_message
+        if not chat or not msg:
+            return
+
+        year = datetime.now(timezone.utc).year
+        if chat.type in ("group", "supergroup"):
+            self.db.upsert_chat(chat.id, chat.title or f"Group {chat.id}", str(chat.type))
+            messages = self.db.get_messages_for_year(chat.id, year)
+            await msg.reply_text(
+                f"Year Recap Bot is active in {chat.title}!\n"
+                f"Logged {len(messages)} messages since Jan 1, {year}.\n\n"
+                f"Commands:\n"
+                f"/stats - Instant {year} leaderboard & fun stats\n"
+                f"/recap - Generate full AI Year Recap using your local LLM\n\n"
+                f"Tip: To include older messages from Jan 1st before I joined, "
+                f"export this chat as JSON in Telegram Desktop and upload it in the local web UI."
+            )
+        else:
+            await msg.reply_text(
+                "Add me to a Telegram group (and disable Group Privacy in @BotFather via /setprivacy -> Disable) "
+                "so I can analyze messages from Jan 1st and generate your Year Recap!"
+            )
+
+    async def _cmd_stats(self, update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+        chat = update.effective_chat
+        msg = update.effective_message
+        if not chat or not msg:
+            return
+
+        year = datetime.now(timezone.utc).year
+        if context.args and context.args[0].isdigit():
+            year = int(context.args[0])
+
+        analytics = compute_year_analytics(self.db, chat.id, year)
+        ov = analytics["overview"]
+        if ov["total_messages"] == 0:
+            await msg.reply_text(
+                f"No messages logged for {year} yet! Keep chatting or import a Telegram Desktop JSON export in the web UI."
+            )
+            return
+
+        lines = [
+            f"📊 {analytics['chat_title']} — {year} Quick Stats (since Jan 1)",
+            f"💬 Messages: {ov['total_messages']} | ✍️ Words: {ov['total_words']} | 👥 Active: {ov['active_members']}",
+            f"🔥 Longest streak: {ov['longest_streak_days']} days",
+        ]
+        if ov["busiest_day"]:
+            lines.append(f"📅 Busiest day: {ov['busiest_day']['date']} ({ov['busiest_day']['count']} msgs)")
+
+        lines.append("\n🏆 Top Contributors:")
+        for idx, m in enumerate(analytics["members"][:5], start=1):
+            lines.append(f"{idx}. {m['display_name']} — {m['message_count']} msgs ({m['share_pct']}%)")
+
+        if analytics["awards_preview"]:
+            lines.append("\n🎖️ Fun Award Leaders:")
+            for a in analytics["awards_preview"][:5]:
+                lines.append(f"{a['emoji']} {a['title']}: {a['winner']} ({a['detail']})")
+
+        await msg.reply_text("\n".join(lines))
+
+    async def _cmd_recap(self, update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+        chat = update.effective_chat
+        msg = update.effective_message
+        if not chat or not msg:
+            return
+
+        year = datetime.now(timezone.utc).year
+        if context.args and context.args[0].isdigit():
+            year = int(context.args[0])
+
+        status_msg = await msg.reply_text(
+            f"🎬 Generating {year} Year Recap (Jan 1 – Dec 31) with your local LLM... Hang tight!"
+        )
+        try:
+            result = await self.recap_generator(chat.id, year)
+            chunks = split_telegram_text(result["content"])
+            await status_msg.edit_text(chunks[0])
+            for extra in chunks[1:]:
+                await msg.reply_text(extra)
+        except Exception as exc:
+            await status_msg.edit_text(f"Could not generate recap: {exc}")

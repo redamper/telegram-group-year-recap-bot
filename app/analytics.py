@@ -1,0 +1,521 @@
+"""Deterministic yearly analytics engine for Telegram group chats (Jan 1st -> Dec 31st)."""
+
+from __future__ import annotations
+
+import re
+from collections import Counter, defaultdict
+from datetime import date, datetime, timedelta, timezone
+from typing import Any
+
+from app.database import Database
+
+URL_RE = re.compile(r"https?://\S+|www\.\S+|t\.me/\S+", re.IGNORECASE)
+WORD_RE = re.compile(r"[a-zA-Zа-яА-ЯёЁіїєґІЇЄҐ0-9']{3,}")
+EMOJI_RE = re.compile(
+    "["
+    "\U0001F300-\U0001FAFF"
+    "\U00002600-\U000027BF"
+    "]"
+)
+LAUGH_RE = re.compile(
+    r"(?:haha+|hehe+|lmao+|lmfao+|rofl+|lol+|ахах+|хаха+|ржу|кек|😂|🤣|💀)",
+    re.IGNORECASE,
+)
+
+STOPWORDS = {
+    "the", "and", "for", "that", "this", "with", "you", "are", "was", "have",
+    "from", "not", "but", "what", "all", "were", "when", "your", "can", "just",
+    "like", "about", "they", "out", "get", "one", "would", "there", "been",
+    "will", "more", "some", "into", "than", "then", "them", "only", "also",
+    "its", "really", "very", "here", "how", "why", "who", "did", "does", "dont",
+    "don't", "cant", "can't", "thats", "that's", "youre", "going", "know",
+    "что", "это", "как", "так", "для", "или", "все", "уже", "еще", "просто",
+    "если", "там", "тут", "вот", "был", "была", "было", "будет", "меня", "тебя",
+    "але", "що", "це", "як", "так", "для", "або", "вже", "ще", "просто", "якщо",
+}
+
+MONTH_NAMES = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"]
+WEEKDAY_NAMES = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"]
+
+
+def _is_caps_message(text: str) -> bool:
+    cleaned = URL_RE.sub("", text)
+    letters = [ch for ch in cleaned if ch.isalpha()]
+    if len(letters) < 6:
+        return False
+    upper = sum(1 for ch in letters if ch.isupper())
+    return (upper / len(letters)) >= 0.75
+
+
+def _parse_iso(ts: str) -> datetime:
+    dt = datetime.fromisoformat(ts)
+    if dt.tzinfo is None:
+        dt = dt.replace(tzinfo=timezone.utc)
+    return dt.astimezone(timezone.utc)
+
+
+def compute_year_analytics(db: Database, chat_id: int, year: int | None = None) -> dict[str, Any]:
+    """Analyze all messages in `chat_id` starting from Jan 1st of `year` (current calendar year by default)."""
+    if year is None:
+        year = datetime.now(timezone.utc).year
+
+    chat = db.get_chat(chat_id)
+    chat_title = chat["title"] if chat else f"Group {chat_id}"
+    messages = db.get_messages_for_year(chat_id, year)
+
+    monthly_counts = [0] * 12
+    hourly_counts = [0] * 24
+    weekday_counts = [0] * 7
+    daily_counts: Counter[str] = Counter()
+
+    if not messages:
+        return {
+            "chat_id": chat_id,
+            "chat_title": chat_title,
+            "year": year,
+            "period_start": f"{year}-01-01",
+            "period_end": f"{year}-12-31",
+            "overview": {
+                "total_messages": 0,
+                "total_words": 0,
+                "active_members": 0,
+                "active_days": 0,
+                "avg_messages_per_active_day": 0.0,
+                "busiest_day": None,
+                "busiest_hour": None,
+                "peak_month": None,
+                "longest_streak_days": 0,
+                "first_message_at": None,
+                "last_message_at": None,
+            },
+            "monthly_activity": [
+                {"month": MONTH_NAMES[i], "count": 0} for i in range(12)
+            ],
+            "hourly_activity": [
+                {"hour": f"{h:02d}:00", "count": 0} for h in range(24)
+            ],
+            "weekday_activity": [
+                {"day": WEEKDAY_NAMES[d], "count": 0} for d in range(7)
+            ],
+            "members": [],
+            "awards_preview": [],
+            "notable_messages": [],
+        }
+
+    msg_by_id: dict[int, dict[str, Any]] = {}
+    reply_counts_by_msg: Counter[int] = Counter()
+
+    for m in messages:
+        msg_by_id[m["message_id"]] = m
+        r_id = m.get("reply_to_message_id")
+        if r_id is not None:
+            reply_counts_by_msg[int(r_id)] += 1
+
+    # Per-member accumulators
+    member_stats: dict[str, dict[str, Any]] = {}
+    member_words: dict[str, Counter[str]] = defaultdict(Counter)
+    member_emojis: dict[str, Counter[str]] = defaultdict(Counter)
+
+    total_words = 0
+    prev_user_id: str | None = None
+    current_burst = 0
+
+    for m in messages:
+        uid = str(m["user_id"])
+        dt = _parse_iso(m["sent_at"])
+        text = (m.get("text") or "").strip()
+        msg_type = m.get("message_type") or "text"
+
+        monthly_counts[dt.month - 1] += 1
+        hourly_counts[dt.hour] += 1
+        weekday_counts[dt.weekday()] += 1
+        daily_counts[dt.strftime("%Y-%m-%d")] += 1
+
+        if uid not in member_stats:
+            member_stats[uid] = {
+                "user_id": uid,
+                "display_name": m["user_display_name"],
+                "username": m.get("username"),
+                "message_count": 0,
+                "word_count": 0,
+                "night_owl_count": 0,
+                "early_bird_count": 0,
+                "voice_count": 0,
+                "video_note_count": 0,
+                "sticker_count": 0,
+                "photo_count": 0,
+                "video_count": 0,
+                "gif_count": 0,
+                "media_total": 0,
+                "link_count": 0,
+                "question_count": 0,
+                "caps_count": 0,
+                "laugh_count": 0,
+                "emoji_count": 0,
+                "replies_sent": 0,
+                "replies_received": 0,
+                "forwarded_count": 0,
+                "reactions_received": 0,
+                "longest_burst": 0,
+            }
+
+        ms = member_stats[uid]
+        ms["display_name"] = m["user_display_name"]
+        if m.get("username"):
+            ms["username"] = m["username"]
+        ms["message_count"] += 1
+
+        # Burst tracking
+        if uid == prev_user_id:
+            current_burst += 1
+        else:
+            prev_user_id = uid
+            current_burst = 1
+        if current_burst > ms["longest_burst"]:
+            ms["longest_burst"] = current_burst
+
+        # Time-of-day buckets
+        if 0 <= dt.hour < 5:
+            ms["night_owl_count"] += 1
+        elif 5 <= dt.hour < 9:
+            ms["early_bird_count"] += 1
+
+        # Media types
+        if msg_type == "voice":
+            ms["voice_count"] += 1
+            ms["media_total"] += 1
+        elif msg_type == "video_note":
+            ms["video_note_count"] += 1
+            ms["media_total"] += 1
+        elif msg_type == "sticker":
+            ms["sticker_count"] += 1
+            ms["media_total"] += 1
+            if m.get("media_emoji"):
+                member_emojis[uid][m["media_emoji"]] += 1
+                ms["emoji_count"] += 1
+        elif msg_type == "photo":
+            ms["photo_count"] += 1
+            ms["media_total"] += 1
+        elif msg_type == "video":
+            ms["video_count"] += 1
+            ms["media_total"] += 1
+        elif msg_type == "animation":
+            ms["gif_count"] += 1
+            ms["media_total"] += 1
+        elif msg_type not in ("text",):
+            ms["media_total"] += 1
+
+        if m.get("forwarded_from"):
+            ms["forwarded_count"] += 1
+
+        if m.get("reply_to_message_id") is not None:
+            ms["replies_sent"] += 1
+            parent = msg_by_id.get(int(m["reply_to_message_id"]))
+            if parent and str(parent["user_id"]) in member_stats:
+                member_stats[str(parent["user_id"])]["replies_received"] += 1
+
+        ms["reactions_received"] += int(m.get("reactions_count") or 0)
+
+        if text:
+            words = text.split()
+            wc = len(words)
+            ms["word_count"] += wc
+            total_words += wc
+
+            if URL_RE.search(text):
+                ms["link_count"] += len(URL_RE.findall(text))
+            if "?" in text:
+                ms["question_count"] += 1
+            if _is_caps_message(text):
+                ms["caps_count"] += 1
+            if LAUGH_RE.search(text):
+                ms["laugh_count"] += 1
+
+            emojis = EMOJI_RE.findall(text)
+            if emojis:
+                ms["emoji_count"] += len(emojis)
+                member_emojis[uid].update(emojis)
+
+            cleaned = URL_RE.sub("", text)
+            for token in WORD_RE.findall(cleaned.lower()):
+                if token not in STOPWORDS and not token.isdigit():
+                    member_words[uid][token] += 1
+
+    total_messages = len(messages)
+
+    # Finalize member list
+    members_list: list[dict[str, Any]] = []
+    for uid, ms in member_stats.items():
+        count = ms["message_count"]
+        ms["share_pct"] = round((count / total_messages) * 100, 1)
+        ms["avg_words_per_msg"] = round(ms["word_count"] / count, 1) if count else 0.0
+        ms["podcast_total"] = ms["voice_count"] + ms["video_note_count"]
+        ms["meme_total"] = ms["sticker_count"] + ms["gif_count"] + ms["photo_count"]
+        ms["top_emojis"] = [e for e, _ in member_emojis[uid].most_common(5)]
+        ms["top_words"] = [w for w, _ in member_words[uid].most_common(6)]
+        members_list.append(ms)
+
+    members_list.sort(key=lambda x: x["message_count"], reverse=True)
+
+    # Streak calculation
+    sorted_days = sorted(date.fromisoformat(d) for d in daily_counts.keys())
+    longest_streak = 0
+    curr_streak = 0
+    prev_day: date | None = None
+    for d in sorted_days:
+        if prev_day and (d - prev_day) == timedelta(days=1):
+            curr_streak += 1
+        else:
+            curr_streak = 1
+        if curr_streak > longest_streak:
+            longest_streak = curr_streak
+        prev_day = d
+
+    busiest_day_str, busiest_day_count = daily_counts.most_common(1)[0]
+    busiest_hour_idx = max(range(24), key=lambda h: hourly_counts[h])
+    peak_month_idx = max(range(12), key=lambda i: monthly_counts[i])
+
+    # Pre-computed fun award leaders for dashboard cards & LLM grounding
+    awards_preview = _build_awards_preview(members_list)
+
+    # Sample iconic & representative messages across the year
+    notable_messages = _sample_notable_messages(messages, reply_counts_by_msg, max_total=45)
+
+    return {
+        "chat_id": chat_id,
+        "chat_title": chat_title,
+        "year": year,
+        "period_start": f"{year}-01-01",
+        "period_end": f"{year}-12-31",
+        "overview": {
+            "total_messages": total_messages,
+            "total_words": total_words,
+            "active_members": len(members_list),
+            "active_days": len(daily_counts),
+            "avg_messages_per_active_day": round(total_messages / max(len(daily_counts), 1), 1),
+            "busiest_day": {"date": busiest_day_str, "count": busiest_day_count},
+            "busiest_hour": {"hour": f"{busiest_hour_idx:02d}:00", "count": hourly_counts[busiest_hour_idx]},
+            "peak_month": {"month": MONTH_NAMES[peak_month_idx], "count": monthly_counts[peak_month_idx]},
+            "longest_streak_days": longest_streak,
+            "first_message_at": messages[0]["sent_at"],
+            "last_message_at": messages[-1]["sent_at"],
+        },
+        "monthly_activity": [
+            {"month": MONTH_NAMES[i], "count": monthly_counts[i]} for i in range(12)
+        ],
+        "hourly_activity": [
+            {"hour": f"{h:02d}:00", "count": hourly_counts[h]} for h in range(24)
+        ],
+        "weekday_activity": [
+            {"day": WEEKDAY_NAMES[d], "count": weekday_counts[d]} for d in range(7)
+        ],
+        "members": members_list,
+        "awards_preview": awards_preview,
+        "notable_messages": notable_messages,
+    }
+
+
+def _build_awards_preview(members: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    if not members:
+        return []
+
+    awards: list[dict[str, Any]] = []
+
+    def add_top(
+        award_id: str,
+        emoji: str,
+        title: str,
+        key: str,
+        unit: str,
+        *,
+        reverse: bool = True,
+        min_val: int = 1,
+    ) -> None:
+        candidates = [m for m in members if m.get(key, 0) >= min_val]
+        if not candidates:
+            return
+        winner = sorted(candidates, key=lambda x: x.get(key, 0), reverse=reverse)[0]
+        awards.append(
+            {
+                "id": award_id,
+                "emoji": emoji,
+                "title": title,
+                "winner": winner["display_name"],
+                "value": winner[key],
+                "detail": f"{winner[key]} {unit}",
+            }
+        )
+
+    add_top("main_character", "🏆", "Main Character", "message_count", "messages")
+    add_top("night_owl", "🦉", "3 AM Menace", "night_owl_count", "late-night msgs (00:00–05:00)")
+    if len(members) >= 2:
+        lurker = sorted(members, key=lambda x: x["message_count"])[0]
+        awards.append(
+            {
+                "id": "ghost_lurker",
+                "emoji": "👻",
+                "title": "Ghost of the Year",
+                "winner": lurker["display_name"],
+                "value": lurker["message_count"],
+                "detail": f"only {lurker['message_count']} messages all year",
+            }
+        )
+    add_top("podcast_host", "🎙️", "Podcast Host", "podcast_total", "voice & video notes")
+    add_top("meme_lord", "😂", "Meme & Sticker Lord", "meme_total", "stickers, GIFs & photos")
+    add_top("drama_instigator", "🔥", "Reply Magnet / Drama", "replies_received", "replies triggered")
+    add_top("caps_enthusiast", "📢", "CAPS LOCK Enthusiast", "caps_count", "ALL-CAPS shouts")
+    add_top("link_dumper", "🔗", "Link Dumper", "link_count", "links dropped")
+    add_top("monologue_king", "💬", "Monologue Champion", "longest_burst", "messages in a row")
+
+    return awards
+
+
+def _sample_notable_messages(
+    messages: list[dict[str, Any]],
+    reply_counts: Counter[int],
+    max_total: int = 45,
+) -> list[dict[str, Any]]:
+    """Select a diverse, high-signal sample of real quotes across the year for LLM context."""
+    text_msgs = [m for m in messages if (m.get("text") or "").strip() and len(m["text"].strip()) >= 8]
+    if not text_msgs:
+        return []
+
+    scored: list[tuple[float, str, dict[str, Any]]] = []
+    for m in text_msgs:
+        txt = m["text"].strip()
+        replies = reply_counts.get(m["message_id"], 0)
+        reactions = int(m.get("reactions_count") or 0)
+        dt = _parse_iso(m["sent_at"])
+        score = 0.0
+        tags: list[str] = []
+
+        if replies >= 2:
+            score += replies * 4.0
+            tags.append(f"{replies} replies")
+        if reactions >= 2:
+            score += reactions * 3.0
+            tags.append(f"{reactions} reactions")
+        if _is_caps_message(txt):
+            score += 3.5
+            tags.append("CAPS")
+        if 0 <= dt.hour < 5:
+            score += 2.5
+            tags.append("3AM")
+        if LAUGH_RE.search(txt):
+            score += 1.5
+        if 20 <= len(txt) <= 220:
+            score += 1.5
+        if score > 0:
+            scored.append((score, ", ".join(tags) or "highlight", m))
+
+    scored.sort(key=lambda x: x[0], reverse=True)
+
+    picked_ids: set[int] = set()
+    selected: list[dict[str, Any]] = []
+
+    def add_msg(m: dict[str, Any], reason: str) -> None:
+        mid = m["message_id"]
+        if mid in picked_ids:
+            return
+        picked_ids.add(mid)
+        selected.append(
+            {
+                "date": m["sent_at"][:10],
+                "time": m["sent_at"][11:16],
+                "author": m["user_display_name"],
+                "text": m["text"].strip()[:280],
+                "reason": reason,
+            }
+        )
+
+    # 1. Top high-engagement / funny / chaotic messages
+    for _, reason, m in scored[: max_total // 2]:
+        add_msg(m, reason)
+
+    # 2. Ensure monthly timeline coverage (up to 2 messages per active month)
+    by_month: dict[int, list[dict[str, Any]]] = defaultdict(list)
+    for m in text_msgs:
+        month = int(m["sent_at"][5:7])
+        by_month[month].append(m)
+
+    for month in sorted(by_month.keys()):
+        if len(selected) >= max_total:
+            break
+        bucket = by_month[month]
+        # Pick the most replied/reacted or middle-length message of that month
+        bucket_sorted = sorted(
+            bucket,
+            key=lambda m: (
+                reply_counts.get(m["message_id"], 0) * 3
+                + int(m.get("reactions_count") or 0) * 2
+                + (1 if 25 <= len(m["text"]) <= 180 else 0)
+            ),
+            reverse=True,
+        )
+        for cand in bucket_sorted[:2]:
+            if len(selected) >= max_total:
+                break
+            add_msg(cand, f"{MONTH_NAMES[month - 1]} moment")
+
+    selected.sort(key=lambda x: (x["date"], x["time"]))
+    return selected[:max_total]
+
+
+def format_analytics_for_llm(analytics: dict[str, Any]) -> str:
+    """Render analytics into a compact, structured prompt payload for local LLMs."""
+    ov = analytics["overview"]
+    lines: list[str] = [
+        f"# Telegram Group Data: {analytics['chat_title']} ({analytics['year']} Calendar Year)",
+        f"Period analyzed: {analytics['period_start']} to {analytics['period_end']}",
+        "",
+        "## Group Overview",
+        f"- Total messages: {ov['total_messages']}",
+        f"- Total words: {ov['total_words']}",
+        f"- Active members: {ov['active_members']}",
+        f"- Active days: {ov['active_days']} (avg {ov['avg_messages_per_active_day']} msgs/active day)",
+        f"- Longest daily streak: {ov['longest_streak_days']} days",
+    ]
+    if ov["busiest_day"]:
+        lines.append(f"- Busiest day: {ov['busiest_day']['date']} ({ov['busiest_day']['count']} messages)")
+    if ov["peak_month"]:
+        lines.append(f"- Peak month: {ov['peak_month']['month']} ({ov['peak_month']['count']} messages)")
+    if ov["busiest_hour"]:
+        lines.append(f"- Peak hour (UTC): {ov['busiest_hour']['hour']} ({ov['busiest_hour']['count']} messages)")
+
+    # Monthly trend
+    month_str = ", ".join(
+        f"{m['month']}: {m['count']}" for m in analytics["monthly_activity"] if m["count"] > 0
+    )
+    lines.append(f"- Monthly breakdown: {month_str}")
+
+    # Award leaders
+    if analytics["awards_preview"]:
+        lines.append("\n## Computed Stat Leaders (Exact Numbers)")
+        for a in analytics["awards_preview"]:
+            lines.append(f"- {a['emoji']} {a['title']}: **{a['winner']}** ({a['detail']})")
+
+    # Member breakdown (top 20 to keep token budget tight on 12GB GPU)
+    lines.append("\n## Member Profiles (Top 20)")
+    for idx, m in enumerate(analytics["members"][:20], start=1):
+        handle = f" (@{m['username']})" if m.get("username") else ""
+        emojis = " ".join(m["top_emojis"][:4]) if m["top_emojis"] else "none"
+        words = ", ".join(m["top_words"][:5]) if m["top_words"] else "none"
+        lines.append(
+            f"{idx}. **{m['display_name']}**{handle}: {m['message_count']} msgs ({m['share_pct']}%), "
+            f"{m['word_count']} words (avg {m['avg_words_per_msg']}/msg), "
+            f"3AM={m['night_owl_count']}, voice/video_notes={m['podcast_total']}, "
+            f"stickers/GIFs/photos={m['meme_total']}, links={m['link_count']}, "
+            f"CAPS={m['caps_count']}, replies_recv={m['replies_received']}, "
+            f"reactions_recv={m['reactions_received']}, max_burst={m['longest_burst']}, "
+            f"top_emojis=[{emojis}], top_words=[{words}]"
+        )
+
+    # Sampled real quotes
+    if analytics["notable_messages"]:
+        lines.append("\n## Sampled Real Messages & Iconic Quotes")
+        for q in analytics["notable_messages"]:
+            lines.append(
+                f"- [{q['date']} {q['time']}] {q['author']} ({q['reason']}): \"{q['text']}\""
+            )
+
+    return "\n".join(lines)

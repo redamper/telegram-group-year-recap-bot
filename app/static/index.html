@@ -1,0 +1,357 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Telegram Group Year Recap</title>
+  <link rel="stylesheet" href="/static/styles.css" />
+</head>
+<body>
+  <div class="app-shell">
+    <!-- Sidebar -->
+    <aside class="sidebar">
+      <div class="brand">
+        <div class="brand-icon">✨</div>
+        <div>
+          <h1>Year Recap</h1>
+          <span class="brand-sub">Telegram + Local LLM</span>
+        </div>
+      </div>
+
+      <nav class="nav">
+        <button class="nav-btn active" data-tab="dashboard">
+          <span class="nav-ico">📊</span> Dashboard
+        </button>
+        <button class="nav-btn" data-tab="recap">
+          <span class="nav-ico">🎬</span> AI Year Recap
+        </button>
+        <button class="nav-btn" data-tab="prompts">
+          <span class="nav-ico">🧠</span> System Prompt & Categories
+        </button>
+        <button class="nav-btn" data-tab="settings">
+          <span class="nav-ico">⚙️</span> Bot, LLM & Import
+        </button>
+      </nav>
+
+      <div class="sidebar-footer">
+        <div class="status-pill" id="botStatusPill">
+          <span class="dot offline"></span>
+          <span class="pill-text">Bot: Checking...</span>
+        </div>
+        <div class="status-pill" id="llmStatusPill">
+          <span class="dot offline"></span>
+          <span class="pill-text">LLM: Checking...</span>
+        </div>
+      </div>
+    </aside>
+
+    <!-- Main Content -->
+    <main class="main">
+      <!-- Top Bar -->
+      <header class="topbar">
+        <div class="selector-group">
+          <label class="field-inline">
+            <span>Group</span>
+            <select id="chatSelect"></select>
+          </label>
+          <label class="field-inline">
+            <span>Year (Jan 1 – Dec 31)</span>
+            <select id="yearSelect"></select>
+          </label>
+        </div>
+        <div class="topbar-actions">
+          <button class="btn btn-secondary" id="refreshBtn" title="Refresh data">↻ Refresh</button>
+          <button class="btn btn-primary" id="quickRecapBtn">✨ Generate Recap</button>
+        </div>
+      </header>
+
+      <div id="toast" class="toast hidden"></div>
+
+      <!-- TAB 1: DASHBOARD -->
+      <section class="tab-panel active" id="tab-dashboard">
+        <div id="emptyState" class="empty-card hidden">
+          <div class="empty-emoji">🤖🎉</div>
+          <h2>No Telegram group data yet</h2>
+          <p>
+            Add your bot to a Telegram group, import a Telegram Desktop <code>result.json</code> export
+            to backfill messages from January 1st, or load a demo group to explore right away.
+          </p>
+          <div class="empty-actions">
+            <button class="btn btn-primary" id="loadDemoEmptyBtn">🚀 Load Demo Group</button>
+            <button class="btn btn-secondary" data-jump="settings">⚙️ Connect Bot / Import JSON</button>
+          </div>
+        </div>
+
+        <div id="dashboardContent" class="hidden">
+          <div class="kpi-grid" id="kpiGrid"></div>
+
+          <div class="charts-grid">
+            <div class="card">
+              <div class="card-header">
+                <h3>📅 Monthly Activity (Jan – Dec)</h3>
+                <span class="muted" id="periodBadge"></span>
+              </div>
+              <div class="bar-chart" id="monthlyChart"></div>
+            </div>
+
+            <div class="card">
+              <div class="card-header">
+                <h3>🕒 Hourly Activity (UTC)</h3>
+                <span class="muted">00:00 – 23:00</span>
+              </div>
+              <div class="bar-chart compact" id="hourlyChart"></div>
+            </div>
+          </div>
+
+          <div class="card">
+            <div class="card-header">
+              <h3>🏅 Fun Category Leaders Preview</h3>
+              <span class="muted">Computed deterministically from Jan 1st messages</span>
+            </div>
+            <div class="awards-grid" id="awardsGrid"></div>
+          </div>
+
+          <div class="card">
+            <div class="card-header">
+              <h3>👥 Member Leaderboard</h3>
+              <span class="muted" id="memberCountLabel"></span>
+            </div>
+            <div class="table-wrap">
+              <table class="data-table">
+                <thead>
+                  <tr>
+                    <th>#</th>
+                    <th>Member</th>
+                    <th>Messages</th>
+                    <th>Share</th>
+                    <th>3 AM</th>
+                    <th>Voice/Vid</th>
+                    <th>Memes</th>
+                    <th>CAPS</th>
+                    <th>Max Burst</th>
+                    <th>Top Emojis</th>
+                  </tr>
+                </thead>
+                <tbody id="memberTableBody"></tbody>
+              </table>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- TAB 2: AI RECAP -->
+      <section class="tab-panel" id="tab-recap">
+        <div class="card">
+          <div class="card-header">
+            <h3>🎬 Generate Local LLM Year Recap</h3>
+            <span class="muted" id="activeModelBadge"></span>
+          </div>
+          <div class="recap-controls">
+            <label class="field">
+              <span>Local Model</span>
+              <input type="text" id="recapModelInput" list="installedModelsList" placeholder="qwen2.5:14b" />
+              <datalist id="installedModelsList"></datalist>
+            </label>
+            <label class="field">
+              <span>Output Language</span>
+              <select id="recapLangSelect">
+                <option value="auto">Auto (match chat language)</option>
+                <option value="English">English</option>
+                <option value="Ukrainian">Ukrainian</option>
+                <option value="Russian">Russian</option>
+                <option value="Spanish">Spanish</option>
+                <option value="German">German</option>
+                <option value="French">French</option>
+                <option value="Polish">Polish</option>
+              </select>
+            </label>
+            <label class="field">
+              <span>Creativity (Temperature: <strong id="tempValueLabel">0.8</strong>)</span>
+              <input type="range" id="recapTempSlider" min="0" max="1.5" step="0.1" value="0.8" />
+            </label>
+          </div>
+          <div class="btn-row">
+            <button class="btn btn-primary btn-lg" id="generateRecapBtn">✨ Generate Year Recap</button>
+            <button class="btn btn-secondary" data-jump="prompts">🧠 Edit System Prompt & Categories</button>
+          </div>
+          <div id="recapSpinner" class="spinner-banner hidden">
+            <div class="spinner"></div>
+            <div>
+              <strong>Your local GPU is cooking the Year Recap...</strong>
+              <div class="muted">On an RTX 4070 (12GB), a 12B–14B model typically finishes in 15–45 seconds.</div>
+            </div>
+          </div>
+        </div>
+
+        <div id="recapOutputCard" class="card hidden">
+          <div class="card-header">
+            <div>
+              <h3 id="recapOutputTitle">Generated Recap</h3>
+              <span class="muted" id="recapOutputMeta"></span>
+            </div>
+            <div class="btn-row">
+              <button class="btn btn-secondary" id="copyRecapBtn">📋 Copy</button>
+              <button class="btn btn-secondary" id="downloadRecapBtn">⬇️ Download .md</button>
+              <button class="btn btn-accent" id="sendTelegramBtn">✈️ Send to Telegram Group</button>
+            </div>
+          </div>
+          <div id="recapMarkdownView" class="markdown-body"></div>
+        </div>
+
+        <div class="card">
+          <div class="card-header">
+            <h3>📚 Saved Recap History</h3>
+            <span class="muted">Click any past recap to view or send</span>
+          </div>
+          <div id="recapHistoryList" class="history-list"></div>
+        </div>
+      </section>
+
+      <!-- TAB 3: SYSTEM PROMPT & CATEGORIES -->
+      <section class="tab-panel" id="tab-prompts">
+        <div class="card">
+          <div class="card-header">
+            <div>
+              <h3>🧠 System Prompt Editor</h3>
+              <span class="muted">Customize tone, judging criteria, and recap metrics sent to your local LLM</span>
+            </div>
+            <div class="btn-row">
+              <button class="btn btn-secondary" id="resetPromptsBtn">↺ Reset Defaults</button>
+              <button class="btn btn-primary" id="savePromptsBtn">💾 Save Prompt & Categories</button>
+            </div>
+          </div>
+
+          <div class="presets-bar" id="presetsBar"></div>
+
+          <label class="field full">
+            <span>System Prompt</span>
+            <textarea id="systemPromptInput" rows="10"></textarea>
+          </label>
+
+          <label class="field" style="max-width: 320px; margin-top: 12px;">
+            <span>Default Output Language</span>
+            <select id="defaultLangSelect">
+              <option value="auto">Auto (match chat language)</option>
+              <option value="English">English</option>
+              <option value="Ukrainian">Ukrainian</option>
+              <option value="Russian">Russian</option>
+              <option value="Spanish">Spanish</option>
+              <option value="German">German</option>
+              <option value="French">French</option>
+              <option value="Polish">Polish</option>
+            </select>
+          </label>
+        </div>
+
+        <div class="card">
+          <div class="card-header">
+            <div>
+              <h3>🎭 Recap Categories & Funny Awards</h3>
+              <span class="muted">Toggle, edit, or add your own custom metrics and inside-joke categories</span>
+            </div>
+            <button class="btn btn-secondary" id="addCategoryBtn">+ Add Category</button>
+          </div>
+          <div id="categoriesList" class="categories-list"></div>
+        </div>
+
+        <div class="card">
+          <details>
+            <summary class="preview-summary">👁️ Preview Full Effective System Prompt (sent to LLM)</summary>
+            <pre id="effectivePromptPreview" class="code-preview"></pre>
+          </details>
+        </div>
+      </section>
+
+      <!-- TAB 4: BOT, LLM & IMPORT -->
+      <section class="tab-panel" id="tab-settings">
+        <div class="settings-grid">
+          <!-- Telegram Bot Card -->
+          <div class="card">
+            <div class="card-header">
+              <h3>🤖 Telegram Bot Connection</h3>
+              <span class="badge" id="botDetailBadge">Offline</span>
+            </div>
+            <p class="muted" style="margin-bottom: 14px;">
+              Paste your Bot Token from <strong>@BotFather</strong>. Remember to disable Group Privacy
+              (<code>/setprivacy</code> → <code>Disable</code>) so the bot can read group messages.
+            </p>
+            <label class="field full">
+              <span>Telegram Bot Token</span>
+              <input type="password" id="botTokenInput" placeholder="123456789:ABCdefGHIjklMNOpqrsTUVwxyz" />
+              <small class="muted" id="botTokenHint"></small>
+            </label>
+            <div class="btn-row" style="margin-top: 14px;">
+              <button class="btn btn-primary" id="saveBotTokenBtn">💾 Save Token</button>
+              <button class="btn btn-accent" id="startBotBtn">▶ Start Bot</button>
+              <button class="btn btn-danger" id="stopBotBtn">■ Stop Bot</button>
+            </div>
+          </div>
+
+          <!-- Local LLM Card -->
+          <div class="card">
+            <div class="card-header">
+              <h3>⚡ Local LLM / SLM (RTX 4070)</h3>
+              <span class="badge" id="llmDetailBadge">Checking</span>
+            </div>
+            <div class="form-grid">
+              <label class="field">
+                <span>Server Base URL</span>
+                <input type="text" id="llmBaseUrlInput" placeholder="http://localhost:11434" />
+                <small class="muted">Ollama: <code>http://localhost:11434</code> | LM Studio: <code>http://localhost:1234/v1</code></small>
+              </label>
+              <label class="field">
+                <span>Model Name</span>
+                <input type="text" id="llmModelInput" placeholder="qwen2.5:14b" />
+              </label>
+              <label class="field">
+                <span>Context Window (num_ctx)</span>
+                <input type="number" id="llmNumCtxInput" value="16384" min="4096" max="65536" step="1024" />
+              </label>
+              <label class="field">
+                <span>Default Temperature</span>
+                <input type="number" id="llmTempInput" value="0.8" min="0" max="2" step="0.1" />
+              </label>
+            </div>
+            <div class="btn-row" style="margin-top: 14px;">
+              <button class="btn btn-primary" id="saveLlmBtn">💾 Save & Test LLM</button>
+            </div>
+
+            <div class="rec-models-wrap">
+              <h4>Recommended Models for RTX 4070 (12 GB VRAM)</h4>
+              <div id="recommendedModelsGrid" class="rec-models-grid"></div>
+            </div>
+          </div>
+        </div>
+
+        <!-- Import Telegram JSON Card -->
+        <div class="card">
+          <div class="card-header">
+            <h3>📥 Import Telegram Chat History (Jan 1st Backfill)</h3>
+            <span class="muted">Telegram Desktop → Group → ⋮ → Export chat history → JSON</span>
+          </div>
+          <p class="muted" style="margin-bottom: 14px;">
+            Telegram bots can only see new messages sent after they join a group. To analyze the full calendar
+            year starting from <strong>January 1st</strong>, export your group history as JSON in Telegram Desktop
+            and upload <code>result.json</code> here.
+          </p>
+          <div class="import-row">
+            <input type="file" id="jsonFileInput" accept=".json,application/json" />
+            <label class="field-inline">
+              <span>Year Filter (optional)</span>
+              <input type="number" id="importYearFilter" placeholder="All years" style="width: 120px;" />
+            </label>
+            <button class="btn btn-primary" id="uploadJsonBtn">⬆️ Import JSON</button>
+          </div>
+          <div class="divider"></div>
+          <div class="btn-row">
+            <button class="btn btn-secondary" id="loadDemoSettingsBtn">🚀 Load Demo Group</button>
+            <button class="btn btn-danger" id="deleteChatBtn">🗑️ Delete Selected Group</button>
+          </div>
+        </div>
+      </section>
+    </main>
+  </div>
+
+  <script src="/static/app.js"></script>
+</body>
+</html>
