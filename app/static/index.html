@@ -171,7 +171,8 @@
             </label>
           </div>
           <div class="btn-row">
-            <button class="btn btn-primary btn-lg" id="generateRecapBtn">✨ Generate Year Recap</button>
+            <button class="btn btn-primary btn-lg" id="generateRecapBtn">✨ Generate AI Text Recap</button>
+            <button class="btn btn-accent btn-lg" id="generateInfographicsBtn">🎨 Generate Infographic Images</button>
             <button class="btn btn-secondary" data-jump="prompts">🧠 Edit System Prompt & Categories</button>
           </div>
           <div id="recapSpinner" class="spinner-banner hidden">
@@ -183,6 +184,24 @@
           </div>
         </div>
 
+        <!-- Infographic Review Gallery -->
+        <div id="infographicsCard" class="card">
+          <div class="card-header">
+            <div>
+              <h3>🎨 Infographic Cards (Review Before Sending)</h3>
+              <span class="muted" id="infographicsMeta">Generate high-res 1080×1350 PNG cards, preview them, and choose which ones the bot sends to the group</span>
+            </div>
+            <div class="btn-row">
+              <button class="btn btn-secondary" id="toggleAllInfographicsBtn">☑ Toggle All</button>
+              <button class="btn btn-accent" id="sendPackageBtn">✈️ Send Reviewed Package to Group</button>
+            </div>
+          </div>
+          <div id="infographicsEmpty" class="muted" style="padding: 8px 0;">
+            No infographic images generated for this group & year yet. Click <strong>🎨 Generate Infographic Images</strong> above to render them locally.
+          </div>
+          <div id="infographicsGrid" class="infographics-grid hidden"></div>
+        </div>
+
         <div id="recapOutputCard" class="card hidden">
           <div class="card-header">
             <div>
@@ -192,7 +211,7 @@
             <div class="btn-row">
               <button class="btn btn-secondary" id="copyRecapBtn">📋 Copy</button>
               <button class="btn btn-secondary" id="downloadRecapBtn">⬇️ Download .md</button>
-              <button class="btn btn-accent" id="sendTelegramBtn">✈️ Send to Telegram Group</button>
+              <button class="btn btn-accent" id="sendTelegramBtn">✈️ Send Recap + Selected Images</button>
             </div>
           </div>
           <div id="recapMarkdownView" class="markdown-body"></div>
@@ -350,6 +369,20 @@
         </div>
       </section>
     </main>
+  </div>
+
+  <!-- Fullscreen Infographic Preview Lightbox -->
+  <div id="imageLightbox" class="lightbox hidden" role="dialog" aria-modal="true">
+    <div class="lightbox-inner">
+      <div class="lightbox-bar">
+        <strong id="lightboxTitle">Infographic Preview</strong>
+        <div class="btn-row">
+          <a id="lightboxDownload" class="btn btn-secondary" download>⬇️ Download PNG</a>
+          <button class="btn btn-danger" id="lightboxCloseBtn">✕ Close</button>
+        </div>
+      </div>
+      <img id="lightboxImg" alt="Infographic preview" />
+    </div>
   </div>
 
   <script src="/static/app.js"></script>

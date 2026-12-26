@@ -8,7 +8,8 @@ A local-first **Python + Browser UI** Telegram bot that analyzes your Telegram g
 
 - **Jan 1st → Dec 31st Calendar-Year Analytics**: Tracks messages, word counts, active days, streaks, monthly & hourly activity, 3 AM messages, voice/video notes, stickers/GIFs, CAPS LOCK shouts, links, reply chains, bursts, and top emojis.
 - **Runs 100% Locally on Your PC**: Python (`FastAPI` + `python-telegram-bot` + `SQLite`) + local LLM via **Ollama** (or any OpenAI-compatible server like LM Studio / vLLM / llama.cpp). No cloud API keys or paid subscriptions needed.
-- **Modern Browser UI**: Sleek dark dashboard at `http://127.0.0.1:8000` to view leaderboards, charts, fun award previews, edit prompts, import history, generate recaps, and send them directly to your Telegram group.
+- **Modern Browser UI**: Sleek dark dashboard at `http://127.0.0.1:8000` to view leaderboards, charts, fun award previews, edit prompts, import history, generate recaps & infographics, review everything, and send them directly to your Telegram group.
+- **Wrapped-Style Infographic PNGs (Review Before Sending)**: Locally renders 4 high-resolution (`1080×1350`) PNG cards (*Year in Numbers*, *Activity Pulse*, *Top Contributors*, and *Funny Category Awards*) using `Pillow` (zero GPU VRAM needed). Zoom in and review every image in the browser UI, check/uncheck which cards to include, download PNGs, and send the selected images as a Telegram photo album together with your text recap.
 - **Customizable System Prompt & Metrics**: Edit the system prompt right in the browser, switch between tone presets (*Balanced & Funny*, *Savage Roast Mode 🔥*, *Wholesome & Nostalgic 💛*, *Corporate Annual Report 📊*), and add/edit/toggle categories.
 - **12 Cool & Funny Default Categories**:
   - 🏆 Main Character of the Year

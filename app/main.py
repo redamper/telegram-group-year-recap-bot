@@ -18,6 +18,12 @@ from app.bot import TelegramBotManager
 from app.config import get_settings
 from app.database import Database
 from app.importer import generate_demo_group, import_telegram_export
+from app.infographics import (
+    generate_infographics,
+    get_infographics_dir,
+    list_existing_infographics,
+    resolve_infographic_paths,
+)
 from app.llm import LLMConfig, LocalLLMClient, RECOMMENDED_RTX_4070_MODELS
 from app.prompts import (
     DEFAULT_SYSTEM_PROMPT,
@@ -69,7 +75,13 @@ class GenerateRecapRequest(BaseModel):
 
 
 class SendRecapRequest(BaseModel):
-    content: str = Field(..., min_length=1)
+    content: str = ""
+    year: int | None = None
+    image_ids: list[str] = Field(default_factory=list)
+
+
+class GenerateInfographicsRequest(BaseModel):
+    year: int | None = None
 
 
 # ---- Application State Helper ----
@@ -79,6 +91,7 @@ class AppContext:
     def __init__(self, db_path: Path | str | None = None) -> None:
         self.env = get_settings()
         self.db = Database(db_path if db_path is not None else self.env.database_path)
+        self.data_dir = self.db.db_path.parent
         self.bot = TelegramBotManager(self.db, self.generate_recap_for_chat)
 
     def get_llm_config(self) -> LLMConfig:
@@ -327,11 +340,64 @@ def create_app(db_path: Path | str | None = None, auto_start_bot: bool = True) -
                 detail=f"Local LLM error: {exc}. Make sure Ollama (or your local LLM server) is running and the selected model is pulled.",
             ) from exc
 
+    # ---- Infographics (Generate, Review, Serve) ----
+
+    @application.get("/api/chats/{chat_id}/infographics")
+    async def get_chat_infographics(
+        chat_id: int,
+        year: int | None = Query(default=None, ge=2013, le=2100),
+    ) -> dict[str, Any]:
+        chat = ctx.db.get_chat(chat_id)
+        if not chat:
+            raise HTTPException(status_code=404, detail="Chat not found.")
+        target_year = year or datetime.now(timezone.utc).year
+        images = list_existing_infographics(ctx.data_dir, chat_id, target_year)
+        return {"chat_id": chat_id, "year": target_year, "images": images}
+
+    @application.post("/api/chats/{chat_id}/infographics")
+    async def create_chat_infographics(
+        chat_id: int,
+        payload: GenerateInfographicsRequest | None = None,
+    ) -> dict[str, Any]:
+        chat = ctx.db.get_chat(chat_id)
+        if not chat:
+            raise HTTPException(status_code=404, detail="Chat not found.")
+        target_year = (payload.year if payload and payload.year else None) or datetime.now(timezone.utc).year
+        analytics = compute_year_analytics(ctx.db, chat_id, target_year)
+        try:
+            images = generate_infographics(analytics, ctx.data_dir)
+            return {"chat_id": chat_id, "year": target_year, "images": images}
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+    @application.get("/api/infographics/{chat_id}/{year}/{filename}")
+    async def serve_infographic_image(chat_id: int, year: int, filename: str) -> FileResponse:
+        if "/" in filename or "\\" in filename or ".." in filename or not filename.endswith(".png"):
+            raise HTTPException(status_code=400, detail="Invalid filename.")
+        file_path = get_infographics_dir(ctx.data_dir, chat_id, year) / filename
+        if not file_path.is_file():
+            raise HTTPException(status_code=404, detail="Infographic image not found.")
+        return FileResponse(file_path, media_type="image/png")
+
     @application.post("/api/chats/{chat_id}/send-recap")
     async def send_recap(chat_id: int, payload: SendRecapRequest) -> dict[str, Any]:
+        target_year = payload.year or datetime.now(timezone.utc).year
+        image_paths = (
+            resolve_infographic_paths(ctx.data_dir, chat_id, target_year, payload.image_ids)
+            if payload.image_ids
+            else []
+        )
         try:
-            chunks_sent = await ctx.bot.send_recap_to_chat(chat_id, payload.content)
-            return {"sent": True, "chunks_sent": chunks_sent}
+            result = await ctx.bot.send_recap_to_chat(
+                chat_id,
+                content=payload.content,
+                image_paths=image_paths,
+            )
+            return {
+                "sent": True,
+                "images_sent": result["images_sent"],
+                "chunks_sent": result["chunks_sent"],
+            }
         except Exception as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
 

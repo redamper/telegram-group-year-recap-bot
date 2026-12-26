@@ -4,9 +4,10 @@ from __future__ import annotations
 
 import logging
 from datetime import datetime, timezone
+from pathlib import Path
 from typing import Any, Awaitable, Callable
 
-from telegram import Message, Update
+from telegram import InputMediaPhoto, Message, Update
 from telegram.ext import (
     Application,
     CommandHandler,
@@ -163,15 +164,48 @@ class TelegramBotManager:
                 self._running = False
         return self.status
 
-    async def send_recap_to_chat(self, chat_id: int, content: str) -> int:
-        """Send a generated recap directly to a Telegram group in clean chunks."""
+    async def send_recap_to_chat(
+        self,
+        chat_id: int,
+        content: str = "",
+        image_paths: list[Path] | None = None,
+    ) -> dict[str, int]:
+        """Send reviewed infographic images (as a Telegram album) and/or text recap to a group."""
         if not self._running or self._app is None:
             raise RuntimeError("Telegram bot is not running. Start the bot with a valid token first.")
 
-        chunks = split_telegram_text(content)
-        for chunk in chunks:
-            await self._app.bot.send_message(chat_id=chat_id, text=chunk)
-        return len(chunks)
+        valid_images = [p for p in (image_paths or []) if p.is_file()]
+        text = (content or "").strip()
+
+        if not valid_images and not text:
+            raise ValueError("Nothing to send: provide recap text and/or select at least one infographic.")
+
+        images_sent = 0
+        if len(valid_images) == 1:
+            with valid_images[0].open("rb") as fh:
+                await self._app.bot.send_photo(chat_id=chat_id, photo=fh)
+            images_sent = 1
+        elif len(valid_images) > 1:
+            # Telegram media groups support 2–10 photos per album
+            for i in range(0, len(valid_images), 10):
+                batch = valid_images[i : i + 10]
+                handles = [p.open("rb") for p in batch]
+                try:
+                    media = [InputMediaPhoto(media=fh) for fh in handles]
+                    await self._app.bot.send_media_group(chat_id=chat_id, media=media)
+                    images_sent += len(batch)
+                finally:
+                    for fh in handles:
+                        fh.close()
+
+        chunks_sent = 0
+        if text:
+            chunks = split_telegram_text(text)
+            for chunk in chunks:
+                await self._app.bot.send_message(chat_id=chat_id, text=chunk)
+            chunks_sent = len(chunks)
+
+        return {"images_sent": images_sent, "chunks_sent": chunks_sent}
 
     # ---- Telegram Handlers ----
 

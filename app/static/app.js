@@ -10,6 +10,8 @@ const state = {
   categories: [],
   latestRecapContent: "",
   recaps: [],
+  infographics: [],
+  selectedInfographicIds: new Set(),
 };
 
 // ---- Helpers ----
@@ -194,6 +196,7 @@ async function loadChats() {
   document.getElementById("dashboardContent").classList.remove("hidden");
   await loadAnalytics();
   await loadRecapHistory();
+  await loadInfographics();
 }
 
 function updateYearSelect(years) {
@@ -474,6 +477,7 @@ function displayRecap(recap) {
   document.getElementById("recapOutputTitle").textContent = `${recap.chat_title || "Group"} — ${recap.year} Year Recap`;
   document.getElementById("recapOutputMeta").textContent = `Model: ${recap.model}${recap.created_at ? " · " + recap.created_at.slice(0, 19).replace("T", " ") + " UTC" : ""}`;
   document.getElementById("recapMarkdownView").innerHTML = renderSimpleMarkdown(recap.content);
+  updateSendButtonLabels();
 }
 
 async function loadRecapHistory() {
@@ -503,9 +507,195 @@ async function loadRecapHistory() {
   container.querySelectorAll(".history-item").forEach((el) => {
     el.addEventListener("click", () => {
       displayRecap(state.recaps[Number(el.dataset.idx)]);
+      updateSendButtonLabels();
       window.scrollTo({ top: 0, behavior: "smooth" });
     });
   });
+}
+
+// ---- Infographics (Generate, Review, Lightbox, Send Package) ----
+
+async function loadInfographics() {
+  if (!state.selectedChatId) {
+    state.infographics = [];
+    state.selectedInfographicIds = new Set();
+    renderInfographics();
+    return;
+  }
+  try {
+    const data = await api(
+      `/api/chats/${state.selectedChatId}/infographics?year=${state.selectedYear}`
+    );
+    state.infographics = data.images || [];
+    state.selectedInfographicIds = new Set(state.infographics.map((img) => img.id));
+    renderInfographics();
+  } catch (err) {
+    state.infographics = [];
+    state.selectedInfographicIds = new Set();
+    renderInfographics();
+  }
+}
+
+async function generateInfographics() {
+  if (!state.selectedChatId) {
+    showToast("Select or load a Telegram group first.", true);
+    return;
+  }
+  const btn = document.getElementById("generateInfographicsBtn");
+  btn.disabled = true;
+  const oldText = btn.textContent;
+  btn.textContent = "🎨 Rendering PNGs...";
+  try {
+    const data = await api(`/api/chats/${state.selectedChatId}/infographics`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ year: Number(state.selectedYear) }),
+    });
+    state.infographics = data.images || [];
+    state.selectedInfographicIds = new Set(state.infographics.map((img) => img.id));
+    renderInfographics();
+    showToast(`Generated ${state.infographics.length} infographic PNG cards! Review them below before sending.`);
+  } catch (err) {
+    showToast(err.message, true);
+  } finally {
+    btn.disabled = false;
+    btn.textContent = oldText;
+  }
+}
+
+function renderInfographics() {
+  const empty = document.getElementById("infographicsEmpty");
+  const grid = document.getElementById("infographicsGrid");
+  const meta = document.getElementById("infographicsMeta");
+
+  if (!state.infographics.length) {
+    empty.classList.remove("hidden");
+    grid.classList.add("hidden");
+    grid.innerHTML = "";
+    meta.textContent =
+      "Generate high-res 1080×1350 PNG cards, preview them, and choose which ones the bot sends to the group";
+    updateSendButtonLabels();
+    return;
+  }
+
+  empty.classList.add("hidden");
+  grid.classList.remove("hidden");
+  meta.textContent = `${state.selectedInfographicIds.size} of ${state.infographics.length} card(s) selected to send · Click any image to zoom & review`;
+
+  grid.innerHTML = state.infographics
+    .map((img) => {
+      const checked = state.selectedInfographicIds.has(img.id);
+      return `
+        <div class="infographic-tile ${checked ? "selected" : ""}" data-id="${escapeHtml(img.id)}">
+          <div class="infographic-thumb-wrap" data-zoom-id="${escapeHtml(img.id)}">
+            <img src="${escapeHtml(img.url)}" alt="${escapeHtml(img.title)}" loading="lazy" />
+            <span class="infographic-zoom-badge">🔍 Zoom</span>
+          </div>
+          <div class="infographic-meta">
+            <label class="infographic-check">
+              <input type="checkbox" class="infographic-toggle" data-id="${escapeHtml(img.id)}" ${checked ? "checked" : ""} />
+              <span>${escapeHtml(img.title)}</span>
+            </label>
+            <div class="muted" style="font-size:0.76rem;">${escapeHtml(img.subtitle)}</div>
+            <div class="infographic-actions">
+              <button class="btn btn-secondary" data-zoom-id="${escapeHtml(img.id)}">👁️ Review</button>
+              <a class="btn btn-secondary" href="${escapeHtml(img.url)}" download="${escapeHtml(img.filename)}">⬇️ PNG</a>
+            </div>
+          </div>
+        </div>`;
+    })
+    .join("");
+
+  grid.querySelectorAll(".infographic-toggle").forEach((cb) => {
+    cb.addEventListener("change", (e) => {
+      const id = e.target.dataset.id;
+      if (e.target.checked) {
+        state.selectedInfographicIds.add(id);
+      } else {
+        state.selectedInfographicIds.delete(id);
+      }
+      renderInfographics();
+    });
+  });
+
+  grid.querySelectorAll("[data-zoom-id]").forEach((el) => {
+    el.addEventListener("click", () => {
+      const target = state.infographics.find((i) => i.id === el.dataset.zoomId);
+      if (target) openLightbox(target);
+    });
+  });
+
+  updateSendButtonLabels();
+}
+
+function updateSendButtonLabels() {
+  const imgCount = state.selectedInfographicIds.size;
+  const hasText = Boolean((state.latestRecapContent || "").trim());
+  const parts = [];
+  if (imgCount > 0) parts.push(`${imgCount} Image${imgCount > 1 ? "s" : ""}`);
+  if (hasText) parts.push("Text Recap");
+  const label = parts.length
+    ? `✈️ Send ${parts.join(" + ")} to Group`
+    : "✈️ Send to Telegram Group";
+
+  const pkgBtn = document.getElementById("sendPackageBtn");
+  const txtBtn = document.getElementById("sendTelegramBtn");
+  if (pkgBtn) pkgBtn.textContent = label;
+  if (txtBtn) txtBtn.textContent = label;
+}
+
+function openLightbox(img) {
+  document.getElementById("lightboxTitle").textContent = `${img.title} (${img.width}×${img.height} PNG)`;
+  document.getElementById("lightboxImg").src = img.url;
+  const dl = document.getElementById("lightboxDownload");
+  dl.href = img.url;
+  dl.download = img.filename;
+  document.getElementById("imageLightbox").classList.remove("hidden");
+}
+
+function closeLightbox() {
+  document.getElementById("imageLightbox").classList.add("hidden");
+}
+
+async function sendReviewedPackageToTelegram() {
+  if (!state.selectedChatId) {
+    showToast("Select a Telegram group first.", true);
+    return;
+  }
+  const imageIds = state.infographics
+    .filter((img) => state.selectedInfographicIds.has(img.id))
+    .map((img) => img.id);
+  const content = (state.latestRecapContent || "").trim();
+
+  if (!imageIds.length && !content) {
+    showToast("Generate infographic images and/or a text recap first before sending.", true);
+    return;
+  }
+
+  const summaryParts = [];
+  if (imageIds.length) summaryParts.push(`${imageIds.length} infographic image(s) as a photo album`);
+  if (content) summaryParts.push("the reviewed AI text recap");
+
+  if (!confirm(`Send ${summaryParts.join(" + ")} to this Telegram group now?`)) {
+    return;
+  }
+
+  try {
+    const res = await api(`/api/chats/${state.selectedChatId}/send-recap`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        content,
+        year: Number(state.selectedYear),
+        image_ids: imageIds,
+      }),
+    });
+    showToast(
+      `Sent to Telegram group: ${res.images_sent} image(s) and ${res.chunks_sent} text message(s)!`
+    );
+  } catch (err) {
+    showToast(err.message, true);
+  }
 }
 
 // ---- Wire Events ----
@@ -525,11 +715,13 @@ function initEvents() {
     updateYearSelect(activeChat?.available_years || [state.currentYear]);
     await loadAnalytics();
     await loadRecapHistory();
+    await loadInfographics();
   });
 
   document.getElementById("yearSelect").addEventListener("change", async (e) => {
     state.selectedYear = Number(e.target.value);
     await loadAnalytics();
+    await loadInfographics();
   });
 
   document.getElementById("refreshBtn").addEventListener("click", async () => {
@@ -539,10 +731,33 @@ function initEvents() {
 
   document.getElementById("quickRecapBtn").addEventListener("click", () => {
     switchTab("recap");
+    generateInfographics();
     generateRecap();
   });
 
   document.getElementById("generateRecapBtn").addEventListener("click", generateRecap);
+  document.getElementById("generateInfographicsBtn").addEventListener("click", generateInfographics);
+
+  document.getElementById("toggleAllInfographicsBtn").addEventListener("click", () => {
+    if (!state.infographics.length) return;
+    if (state.selectedInfographicIds.size === state.infographics.length) {
+      state.selectedInfographicIds.clear();
+    } else {
+      state.selectedInfographicIds = new Set(state.infographics.map((i) => i.id));
+    }
+    renderInfographics();
+  });
+
+  document.getElementById("sendPackageBtn").addEventListener("click", sendReviewedPackageToTelegram);
+  document.getElementById("sendTelegramBtn").addEventListener("click", sendReviewedPackageToTelegram);
+
+  document.getElementById("lightboxCloseBtn").addEventListener("click", closeLightbox);
+  document.getElementById("imageLightbox").addEventListener("click", (e) => {
+    if (e.target.id === "imageLightbox") closeLightbox();
+  });
+  document.addEventListener("keydown", (e) => {
+    if (e.key === "Escape") closeLightbox();
+  });
 
   document.getElementById("recapTempSlider").addEventListener("input", (e) => {
     document.getElementById("tempValueLabel").textContent = e.target.value;
@@ -561,20 +776,6 @@ function initEvents() {
     a.download = `telegram-recap-${state.selectedYear}.md`;
     a.click();
     URL.revokeObjectURL(url);
-  });
-
-  document.getElementById("sendTelegramBtn").addEventListener("click", async () => {
-    if (!state.selectedChatId || !state.latestRecapContent) return;
-    try {
-      const res = await api(`/api/chats/${state.selectedChatId}/send-recap`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ content: state.latestRecapContent }),
-      });
-      showToast(`Sent recap to Telegram group (${res.chunks_sent} message(s))!`);
-    } catch (err) {
-      showToast(err.message, true);
-    }
   });
 
   // Prompt controls
