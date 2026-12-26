@@ -231,6 +231,24 @@ def create_app(db_path: Path | str | None = None, auto_start_bot: bool = True) -
             "chat_count": len(chats),
         }
 
+    @application.get("/api/llm/models")
+    async def list_llm_models(base_url: str | None = Query(default=None)) -> dict[str, Any]:
+        llm_cfg = ctx.get_llm_config()
+        if base_url and base_url.strip():
+            llm_cfg = LLMConfig(
+                base_url=base_url.strip().rstrip("/"),
+                model=llm_cfg.model,
+                api_key=llm_cfg.api_key,
+                temperature=llm_cfg.temperature,
+                num_ctx=llm_cfg.num_ctx,
+            )
+        health = await LocalLLMClient(llm_cfg).check_health()
+        return {
+            **health,
+            "active_model": llm_cfg.model,
+            "recommended_models": RECOMMENDED_RTX_4070_MODELS,
+        }
+
     @application.get("/api/settings")
     async def get_runtime_settings() -> dict[str, Any]:
         llm_cfg = ctx.get_llm_config()

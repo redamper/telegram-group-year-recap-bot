@@ -148,9 +148,11 @@
           </div>
           <div class="recap-controls">
             <label class="field">
-              <span>Local Model</span>
-              <input type="text" id="recapModelInput" list="installedModelsList" placeholder="qwen2.5:14b" />
-              <datalist id="installedModelsList"></datalist>
+              <span>Local Model (from Ollama)</span>
+              <div style="display:flex; gap:6px; align-items:center;">
+                <select id="recapModelSelect" style="flex:1; min-width:0;"></select>
+                <button type="button" class="btn btn-secondary" id="refreshRecapModelsBtn" title="Refresh installed Ollama models">↻</button>
+              </div>
             </label>
             <label class="field">
               <span>Output Language</span>
@@ -319,8 +321,11 @@
                 <small class="muted">Ollama: <code>http://localhost:11434</code> | LM Studio: <code>http://localhost:1234/v1</code></small>
               </label>
               <label class="field">
-                <span>Model Name</span>
-                <input type="text" id="llmModelInput" placeholder="qwen2.5:14b" />
+                <span>Model (from Ollama)</span>
+                <div style="display:flex; gap:6px; align-items:center;">
+                  <select id="llmModelSelect" style="flex:1; min-width:0;"></select>
+                  <button type="button" class="btn btn-secondary" id="refreshSettingsModelsBtn" title="Fetch models from Ollama">↻</button>
+                </div>
               </label>
               <label class="field">
                 <span>Context Window (num_ctx)</span>

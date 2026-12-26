@@ -9,10 +9,16 @@ import httpx
 
 RECOMMENDED_RTX_4070_MODELS: list[dict[str, str]] = [
     {
+        "name": "gemma4:12b",
+        "vram": "~8.0 GB (Q4_K_M)",
+        "tier": "Best Overall",
+        "note": "Native system prompt support, sharp humor, and strong Ukrainian/Russian & English on RTX 4070.",
+    },
+    {
         "name": "qwen2.5:14b",
         "vram": "~9.0 GB (Q4_K_M)",
         "tier": "Recommended",
-        "note": "Best all-around humor, instruction following, and multilingual support (EN/UK/RU) on RTX 4070.",
+        "note": "Strong instruction following and multilingual support (EN/UK/RU) on RTX 4070.",
     },
     {
         "name": "gemma3:12b",

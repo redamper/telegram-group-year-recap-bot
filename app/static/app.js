@@ -129,24 +129,21 @@ async function loadStatus() {
     ? `Local ${status.llm.provider} online · ${status.llm.models.length} model(s) ready`
     : `Local LLM offline (${status.llm.base_url}) — start Ollama to generate`;
 
-  // Model datalist
-  const dl = document.getElementById("installedModelsList");
-  const allModels = new Set([
-    ...(status.llm.models || []),
-    ...(status.llm.recommended_models || []).map((m) => m.name),
-  ]);
-  dl.innerHTML = [...allModels].map((m) => `<option value="${escapeHtml(m)}"></option>`).join("");
-
-  const modelInput = document.getElementById("recapModelInput");
-  if (!modelInput.value) modelInput.value = status.llm.active_model;
+  // Populate live Ollama model dropdowns in both Settings and AI Recap tabs
+  populateModelSelects(
+    status.llm.models || [],
+    status.llm.recommended_models || [],
+    status.llm.active_model
+  );
 
   // Recommended RTX 4070 models grid
+  const installedSet = new Set(status.llm.models || []);
   const recGrid = document.getElementById("recommendedModelsGrid");
   recGrid.innerHTML = (status.llm.recommended_models || [])
     .map(
       (m) => `
       <div class="rec-model-card" data-model="${escapeHtml(m.name)}">
-        <div class="rec-model-name">${escapeHtml(m.name)}</div>
+        <div class="rec-model-name">${escapeHtml(m.name)} ${installedSet.has(m.name) ? "✅" : ""}</div>
         <div class="rec-model-vram">${escapeHtml(m.tier)} · ${escapeHtml(m.vram)}</div>
         <div class="rec-model-note">${escapeHtml(m.note)}</div>
       </div>`
@@ -154,11 +151,80 @@ async function loadStatus() {
     .join("");
   recGrid.querySelectorAll(".rec-model-card").forEach((card) => {
     card.addEventListener("click", () => {
-      document.getElementById("llmModelInput").value = card.dataset.model;
-      document.getElementById("recapModelInput").value = card.dataset.model;
+      setModelSelectValue(document.getElementById("llmModelSelect"), card.dataset.model);
+      setModelSelectValue(document.getElementById("recapModelSelect"), card.dataset.model);
       showToast(`Selected model ${card.dataset.model}. Click "Save & Test LLM" to persist.`);
     });
   });
+}
+
+function setModelSelectValue(selectEl, modelName) {
+  if (!selectEl || !modelName) return;
+  const exists = [...selectEl.options].some((o) => o.value === modelName);
+  if (!exists) {
+    const opt = document.createElement("option");
+    opt.value = modelName;
+    opt.textContent = `${modelName} (configured)`;
+    selectEl.prepend(opt);
+  }
+  selectEl.value = modelName;
+}
+
+function populateModelSelects(installedModels, recommendedModels, activeModel) {
+  const installed = installedModels || [];
+  const installedSet = new Set(installed);
+  const notInstalledRecs = (recommendedModels || []).filter((m) => !installedSet.has(m.name));
+
+  const buildOptionsHtml = (currentVal) => {
+    let html = "";
+    if (installed.length > 0) {
+      html += `<optgroup label="Installed in Ollama (${installed.length} ready)">`;
+      for (const m of installed) {
+        html += `<option value="${escapeHtml(m)}">${escapeHtml(m)}</option>`;
+      }
+      html += `</optgroup>`;
+    }
+    if (notInstalledRecs.length > 0) {
+      html += `<optgroup label="Recommended for RTX 4070 (run ollama pull first)">`;
+      for (const m of notInstalledRecs) {
+        html += `<option value="${escapeHtml(m.name)}">${escapeHtml(m.name)} — ${escapeHtml(m.tier)} (not pulled)</option>`;
+      }
+      html += `</optgroup>`;
+    }
+    if (!html) {
+      const fallback = currentVal || "gemma4:12b";
+      html = `<option value="${escapeHtml(fallback)}">${escapeHtml(fallback)}</option>`;
+    }
+    return html;
+  };
+
+  for (const id of ["llmModelSelect", "recapModelSelect"]) {
+    const sel = document.getElementById(id);
+    if (!sel) continue;
+    const target = sel.value || activeModel || installed[0] || "gemma4:12b";
+    sel.innerHTML = buildOptionsHtml(target);
+    setModelSelectValue(sel, activeModel || target);
+  }
+}
+
+async function refreshModelsFromOllama(useSettingsUrl = false) {
+  const baseUrlInput = document.getElementById("llmBaseUrlInput")?.value?.trim();
+  const qs = useSettingsUrl && baseUrlInput ? `?base_url=${encodeURIComponent(baseUrlInput)}` : "";
+  try {
+    const data = await api(`/api/llm/models${qs}`);
+    populateModelSelects(
+      data.models || [],
+      data.recommended_models || [],
+      data.active_model
+    );
+    if (data.online) {
+      showToast(`Loaded ${(data.models || []).length} installed model(s) from ${data.provider}!`);
+    } else {
+      showToast(`Could not reach Ollama at ${data.base_url}: ${data.error || "offline"}`, true);
+    }
+  } catch (err) {
+    showToast(err.message, true);
+  }
 }
 
 async function loadChats() {
@@ -420,10 +486,10 @@ async function savePrompts() {
 async function loadSettings() {
   const s = await api("/api/settings");
   document.getElementById("llmBaseUrlInput").value = s.llm_base_url;
-  document.getElementById("llmModelInput").value = s.llm_model;
+  setModelSelectValue(document.getElementById("llmModelSelect"), s.llm_model);
   document.getElementById("llmNumCtxInput").value = s.llm_num_ctx;
   document.getElementById("llmTempInput").value = s.llm_temperature;
-  document.getElementById("recapModelInput").value = s.llm_model;
+  setModelSelectValue(document.getElementById("recapModelSelect"), s.llm_model);
   document.getElementById("recapTempSlider").value = s.llm_temperature;
   document.getElementById("tempValueLabel").textContent = s.llm_temperature;
 
@@ -459,7 +525,7 @@ async function generateRecap() {
   spinner.classList.remove("hidden");
 
   try {
-    const model = document.getElementById("recapModelInput").value.trim() || null;
+    const model = document.getElementById("recapModelSelect").value.trim() || null;
     const temperature = parseFloat(document.getElementById("recapTempSlider").value);
     const language = document.getElementById("recapLangSelect").value;
 
@@ -856,6 +922,14 @@ function initEvents() {
     showToast("Telegram bot stopped.");
   });
 
+  // Refresh Ollama models buttons
+  document.getElementById("refreshSettingsModelsBtn").addEventListener("click", () => {
+    refreshModelsFromOllama(true);
+  });
+  document.getElementById("refreshRecapModelsBtn").addEventListener("click", () => {
+    refreshModelsFromOllama(false);
+  });
+
   // LLM settings
   document.getElementById("saveLlmBtn").addEventListener("click", async () => {
     try {
@@ -864,7 +938,7 @@ function initEvents() {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           llm_base_url: document.getElementById("llmBaseUrlInput").value.trim(),
-          llm_model: document.getElementById("llmModelInput").value.trim(),
+          llm_model: document.getElementById("llmModelSelect").value.trim(),
           llm_num_ctx: Number(document.getElementById("llmNumCtxInput").value),
           llm_temperature: Number(document.getElementById("llmTempInput").value),
         }),
