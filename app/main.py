@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import logging
 from contextlib import asynccontextmanager
 from datetime import datetime, timezone
@@ -17,7 +18,11 @@ from app.analytics import compute_year_analytics, format_analytics_for_llm
 from app.bot import TelegramBotManager
 from app.config import get_settings
 from app.database import Database
-from app.importer import generate_demo_group, import_telegram_export
+from app.importer import (
+    generate_demo_group,
+    import_telegram_export,
+    import_telegram_export_folder,
+)
 from app.infographics import (
     generate_infographics,
     get_infographics_dir,
@@ -31,6 +36,7 @@ from app.prompts import (
     build_effective_system_prompt,
     get_default_categories,
 )
+from app.transcriber import TranscriptionConfig, transcriber
 
 logging.basicConfig(
     level=logging.INFO,
@@ -65,6 +71,12 @@ class SettingsUpdateRequest(BaseModel):
     llm_temperature: float | None = Field(default=None, ge=0.0, le=2.0)
     llm_num_ctx: int | None = Field(default=None, ge=2048, le=131072)
     telegram_bot_token: str | None = None
+    downloader_bots: list[str] | None = None
+    transcription_enabled: bool | None = None
+    transcription_model: str | None = None
+    transcription_device: str | None = None
+    transcription_transcribe_videos: bool | None = None
+    transcription_max_file_mb: int | None = Field(default=None, ge=1, le=200)
 
 
 class GenerateRecapRequest(BaseModel):
@@ -82,6 +94,13 @@ class SendRecapRequest(BaseModel):
 
 class GenerateInfographicsRequest(BaseModel):
     year: int | None = None
+    language: str | None = None
+
+
+class ImportFolderRequest(BaseModel):
+    folder_path: str = Field(..., min_length=1)
+    year_filter: int | None = None
+    transcribe_media: bool = True
 
 
 # ---- Application State Helper ----
@@ -190,6 +209,7 @@ def create_app(db_path: Path | str | None = None, auto_start_bot: bool = True) -
         llm_cfg = ctx.get_llm_config()
         llm_health = await LocalLLMClient(llm_cfg).check_health()
         chats = ctx.db.list_chats()
+        t_cfg = ctx.db.get_transcription_config()
         return {
             "current_year": datetime.now(timezone.utc).year,
             "bot": ctx.bot.status,
@@ -200,6 +220,14 @@ def create_app(db_path: Path | str | None = None, auto_start_bot: bool = True) -
                 "num_ctx": llm_cfg.num_ctx,
                 "recommended_models": RECOMMENDED_RTX_4070_MODELS,
             },
+            "transcription": {
+                **transcriber.status(),
+                "enabled": t_cfg.enabled,
+                "model_size": t_cfg.model_size,
+                "device": t_cfg.device,
+                "transcribe_videos": t_cfg.transcribe_videos,
+            },
+            "downloader_bots": ctx.db.get_downloader_bots(),
             "chat_count": len(chats),
         }
 
@@ -207,6 +235,7 @@ def create_app(db_path: Path | str | None = None, auto_start_bot: bool = True) -
     async def get_runtime_settings() -> dict[str, Any]:
         llm_cfg = ctx.get_llm_config()
         token = ctx.get_bot_token()
+        t_cfg = ctx.db.get_transcription_config()
         masked = f"{token[:6]}...{token[-4:]}" if len(token) > 12 else ("configured" if token else "")
         return {
             "llm_base_url": llm_cfg.base_url,
@@ -217,6 +246,13 @@ def create_app(db_path: Path | str | None = None, auto_start_bot: bool = True) -
             "telegram_bot_token_configured": bool(token),
             "telegram_bot_token_masked": masked,
             "bot_status": ctx.bot.status,
+            "downloader_bots": ctx.db.get_downloader_bots(),
+            "transcription_enabled": t_cfg.enabled,
+            "transcription_model": t_cfg.model_size,
+            "transcription_device": t_cfg.device,
+            "transcription_transcribe_videos": t_cfg.transcribe_videos,
+            "transcription_max_file_mb": t_cfg.max_file_mb,
+            "transcription_available": transcriber.is_available(),
         }
 
     @application.put("/api/settings")
@@ -233,6 +269,37 @@ def create_app(db_path: Path | str | None = None, auto_start_bot: bool = True) -
             ctx.db.set_setting("llm_num_ctx", str(payload.llm_num_ctx))
         if payload.telegram_bot_token is not None:
             ctx.db.set_setting("telegram_bot_token", payload.telegram_bot_token.strip())
+        if payload.downloader_bots is not None:
+            ctx.db.set_downloader_bots(payload.downloader_bots)
+
+        if any(
+            v is not None
+            for v in (
+                payload.transcription_enabled,
+                payload.transcription_model,
+                payload.transcription_device,
+                payload.transcription_transcribe_videos,
+                payload.transcription_max_file_mb,
+            )
+        ):
+            curr = ctx.db.get_transcription_config()
+            updated_t = TranscriptionConfig(
+                enabled=payload.transcription_enabled if payload.transcription_enabled is not None else curr.enabled,
+                model_size=payload.transcription_model.strip() if payload.transcription_model is not None else curr.model_size,
+                device=payload.transcription_device.strip() if payload.transcription_device is not None else curr.device,
+                language=curr.language,
+                transcribe_videos=(
+                    payload.transcription_transcribe_videos
+                    if payload.transcription_transcribe_videos is not None
+                    else curr.transcribe_videos
+                ),
+                max_file_mb=(
+                    payload.transcription_max_file_mb
+                    if payload.transcription_max_file_mb is not None
+                    else curr.max_file_mb
+                ),
+            )
+            ctx.db.set_transcription_config(updated_t)
 
         return await get_runtime_settings()
 
@@ -346,12 +413,14 @@ def create_app(db_path: Path | str | None = None, auto_start_bot: bool = True) -
     async def get_chat_infographics(
         chat_id: int,
         year: int | None = Query(default=None, ge=2013, le=2100),
+        language: str | None = Query(default=None),
     ) -> dict[str, Any]:
         chat = ctx.db.get_chat(chat_id)
         if not chat:
             raise HTTPException(status_code=404, detail="Chat not found.")
         target_year = year or datetime.now(timezone.utc).year
-        images = list_existing_infographics(ctx.data_dir, chat_id, target_year)
+        lang = language or ctx.db.get_recap_language()
+        images = list_existing_infographics(ctx.data_dir, chat_id, target_year, language=lang)
         return {"chat_id": chat_id, "year": target_year, "images": images}
 
     @application.post("/api/chats/{chat_id}/infographics")
@@ -363,9 +432,10 @@ def create_app(db_path: Path | str | None = None, auto_start_bot: bool = True) -
         if not chat:
             raise HTTPException(status_code=404, detail="Chat not found.")
         target_year = (payload.year if payload and payload.year else None) or datetime.now(timezone.utc).year
+        lang = (payload.language if payload and payload.language else None) or ctx.db.get_recap_language()
         analytics = compute_year_analytics(ctx.db, chat_id, target_year)
         try:
-            images = generate_infographics(analytics, ctx.data_dir)
+            images = generate_infographics(analytics, ctx.data_dir, language=lang)
             return {"chat_id": chat_id, "year": target_year, "images": images}
         except ValueError as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
@@ -425,6 +495,19 @@ def create_app(db_path: Path | str | None = None, auto_start_bot: bool = True) -
             )
         except Exception as exc:
             raise HTTPException(status_code=400, detail=f"Import failed: {exc}") from exc
+
+    @application.post("/api/import/telegram-folder")
+    async def import_telegram_folder(payload: ImportFolderRequest) -> dict[str, Any]:
+        try:
+            return await asyncio.to_thread(
+                import_telegram_export_folder,
+                ctx.db,
+                payload.folder_path,
+                year_filter=payload.year_filter,
+                transcribe_media=payload.transcribe_media,
+            )
+        except Exception as exc:
+            raise HTTPException(status_code=400, detail=f"Folder import failed: {exc}") from exc
 
     @application.post("/api/demo/load")
     async def load_demo_group(year: int | None = Query(default=None)) -> dict[str, Any]:

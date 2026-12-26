@@ -342,16 +342,80 @@
           </div>
         </div>
 
-        <!-- Import Telegram JSON Card -->
+        <!-- Voice/Video Transcription & Downloader Bots Settings -->
+        <div class="settings-grid">
+          <div class="card">
+            <div class="card-header">
+              <h3>🎙️ Voice & Video Transcription (Local Whisper)</h3>
+              <span class="badge" id="whisperDetailBadge">Checking</span>
+            </div>
+            <p class="muted" style="margin-bottom: 14px;">
+              Locally transcribes spoken Ukrainian, Russian & English in voice notes and video circles
+              on your RTX 4070 and binds every transcript to the member who sent it.
+            </p>
+            <div class="form-grid">
+              <label class="field">
+                <span>Whisper Model</span>
+                <select id="whisperModelSelect">
+                  <option value="large-v3-turbo">large-v3-turbo (Best UK/RU, ~2.5 GB VRAM)</option>
+                  <option value="medium">medium (~1.8 GB VRAM)</option>
+                  <option value="small">small (~0.9 GB VRAM)</option>
+                  <option value="base">base (~0.4 GB VRAM)</option>
+                </select>
+              </label>
+              <label class="field">
+                <span>Device</span>
+                <select id="whisperDeviceSelect">
+                  <option value="auto">Auto (CUDA GPU → CPU fallback)</option>
+                  <option value="cuda">CUDA (RTX 4070)</option>
+                  <option value="cpu">CPU</option>
+                </select>
+              </label>
+            </div>
+            <div style="display:flex; flex-direction:column; gap:8px; margin-top:12px;">
+              <label class="infographic-check">
+                <input type="checkbox" id="whisperEnabledCheck" checked />
+                <span>Enable voice & video circle transcription</span>
+              </label>
+              <label class="infographic-check">
+                <input type="checkbox" id="whisperVideosCheck" />
+                <span>Also transcribe regular videos / Reels / TikToks (slower on large imports)</span>
+              </label>
+            </div>
+            <div class="btn-row" style="margin-top: 14px;">
+              <button class="btn btn-primary" id="saveTranscriptionBtn">💾 Save Transcription Settings</button>
+            </div>
+          </div>
+
+          <div class="card">
+            <div class="card-header">
+              <h3>🎬 Media Downloader Bots Attribution</h3>
+              <span class="muted">Reels / Shorts / TikToks</span>
+            </div>
+            <p class="muted" style="margin-bottom: 12px;">
+              When a member posts a TikTok/Reels/Shorts link and one of these bots immediately replies
+              with the downloaded video, the video is attributed directly to that member (replacing their link).
+            </p>
+            <label class="field full">
+              <span>Downloader Bot Names or Usernames (one per line)</span>
+              <textarea id="downloaderBotsInput" rows="4" placeholder="TikArchive 🇺🇦 | TikTok Downloader&#10;TikArchive"></textarea>
+            </label>
+            <div class="btn-row" style="margin-top: 14px;">
+              <button class="btn btn-primary" id="saveDownloaderBotsBtn">💾 Save Downloader Bots</button>
+            </div>
+          </div>
+        </div>
+
+        <!-- Import Telegram JSON / Folder Card -->
         <div class="card">
           <div class="card-header">
             <h3>📥 Import Telegram Chat History (Jan 1st Backfill)</h3>
             <span class="muted">Telegram Desktop → Group → ⋮ → Export chat history → JSON</span>
           </div>
           <p class="muted" style="margin-bottom: 14px;">
-            Telegram bots can only see new messages sent after they join a group. To analyze the full calendar
-            year starting from <strong>January 1st</strong>, export your group history as JSON in Telegram Desktop
-            and upload <code>result.json</code> here.
+            Upload <code>result.json</code> for fast text/stats import, <strong>or</strong> paste the local path
+            to your Telegram Desktop export folder (which includes <code>voice_messages/</code> &amp;
+            <code>round_video_messages/</code>) to also transcribe historical voice &amp; video notes.
           </p>
           <div class="import-row">
             <input type="file" id="jsonFileInput" accept=".json,application/json" />
@@ -360,6 +424,15 @@
               <input type="number" id="importYearFilter" placeholder="All years" style="width: 120px;" />
             </label>
             <button class="btn btn-primary" id="uploadJsonBtn">⬆️ Import JSON</button>
+          </div>
+          <div class="divider"></div>
+          <div class="import-row">
+            <input type="text" id="exportFolderPathInput" placeholder="E:\Downloads\ChatExport_2026" style="flex:1; min-width:260px;" />
+            <label class="infographic-check">
+              <input type="checkbox" id="folderTranscribeCheck" checked />
+              <span>🎙️ Transcribe voice/video files</span>
+            </label>
+            <button class="btn btn-accent" id="importFolderBtn">📂 Import Local Folder</button>
           </div>
           <div class="divider"></div>
           <div class="btn-row">

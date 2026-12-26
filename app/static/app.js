@@ -430,6 +430,20 @@ async function loadSettings() {
   document.getElementById("botTokenHint").textContent = s.telegram_bot_token_configured
     ? `Saved token: ${s.telegram_bot_token_masked} (enter a new token to replace)`
     : "No bot token saved yet.";
+
+  // Whisper transcription settings
+  document.getElementById("whisperEnabledCheck").checked = Boolean(s.transcription_enabled);
+  document.getElementById("whisperVideosCheck").checked = Boolean(s.transcription_transcribe_videos);
+  document.getElementById("whisperModelSelect").value = s.transcription_model || "large-v3-turbo";
+  document.getElementById("whisperDeviceSelect").value = s.transcription_device || "auto";
+  const wBadge = document.getElementById("whisperDetailBadge");
+  wBadge.textContent = s.transcription_available
+    ? (s.transcription_enabled ? "Ready (faster-whisper)" : "Disabled")
+    : "Not installed";
+  wBadge.className = `badge ${s.transcription_available && s.transcription_enabled ? "online" : "offline"}`;
+
+  // Downloader bots
+  document.getElementById("downloaderBotsInput").value = (s.downloader_bots || []).join("\n");
 }
 
 // ---- Recaps ----
@@ -546,10 +560,11 @@ async function generateInfographics() {
   const oldText = btn.textContent;
   btn.textContent = "🎨 Rendering PNGs...";
   try {
+    const language = document.getElementById("recapLangSelect")?.value || "auto";
     const data = await api(`/api/chats/${state.selectedChatId}/infographics`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ year: Number(state.selectedYear) }),
+      body: JSON.stringify({ year: Number(state.selectedYear), language }),
     });
     state.infographics = data.images || [];
     state.selectedInfographicIds = new Set(state.infographics.map((img) => img.id));
@@ -867,6 +882,46 @@ function initEvents() {
     }
   });
 
+  // Whisper transcription settings
+  document.getElementById("saveTranscriptionBtn").addEventListener("click", async () => {
+    try {
+      await api("/api/settings", {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          transcription_enabled: document.getElementById("whisperEnabledCheck").checked,
+          transcription_model: document.getElementById("whisperModelSelect").value,
+          transcription_device: document.getElementById("whisperDeviceSelect").value,
+          transcription_transcribe_videos: document.getElementById("whisperVideosCheck").checked,
+        }),
+      });
+      await loadSettings();
+      showToast("Voice & video transcription settings saved!");
+    } catch (err) {
+      showToast(err.message, true);
+    }
+  });
+
+  // Downloader bots attribution settings
+  document.getElementById("saveDownloaderBotsBtn").addEventListener("click", async () => {
+    const lines = document
+      .getElementById("downloaderBotsInput")
+      .value.split("\n")
+      .map((l) => l.trim())
+      .filter(Boolean);
+    try {
+      await api("/api/settings", {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ downloader_bots: lines }),
+      });
+      await loadSettings();
+      showToast(`Saved ${lines.length} downloader bot pattern(s)!`);
+    } catch (err) {
+      showToast(err.message, true);
+    }
+  });
+
   // Import JSON
   document.getElementById("uploadJsonBtn").addEventListener("click", async () => {
     const fileInput = document.getElementById("jsonFileInput");
@@ -881,12 +936,50 @@ function initEvents() {
 
     try {
       const res = await api("/api/import/telegram-json", { method: "POST", body: fd });
-      showToast(`Imported ${res.total_messages_imported} messages across ${res.chats.length} chat(s)!`);
+      const extra = res.downloader_bot_attributed
+        ? ` (${res.downloader_bot_attributed} downloader-bot video(s) attributed to senders)`
+        : "";
+      showToast(`Imported ${res.total_messages_imported} messages${extra}!`);
       fileInput.value = "";
       await loadChats();
       switchTab("dashboard");
     } catch (err) {
       showToast(err.message, true);
+    }
+  });
+
+  // Import Local Folder (with optional Whisper transcription)
+  document.getElementById("importFolderBtn").addEventListener("click", async () => {
+    const folderPath = document.getElementById("exportFolderPathInput").value.trim();
+    if (!folderPath) {
+      showToast("Enter the local path to your Telegram Desktop export folder first.", true);
+      return;
+    }
+    const btn = document.getElementById("importFolderBtn");
+    const oldText = btn.textContent;
+    btn.disabled = true;
+    btn.textContent = "⏳ Importing & Transcribing...";
+    try {
+      const yfRaw = document.getElementById("importYearFilter").value.trim();
+      const res = await api("/api/import/telegram-folder", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          folder_path: folderPath,
+          year_filter: yfRaw ? Number(yfRaw) : null,
+          transcribe_media: document.getElementById("folderTranscribeCheck").checked,
+        }),
+      });
+      showToast(
+        `Imported ${res.total_messages_imported} msgs · ${res.downloader_bot_attributed || 0} bot video(s) attributed · ${res.transcribed_count || 0} voice/video transcribed!`
+      );
+      await loadChats();
+      switchTab("dashboard");
+    } catch (err) {
+      showToast(err.message, true);
+    } finally {
+      btn.disabled = false;
+      btn.textContent = oldText;
     }
   });
 

@@ -9,7 +9,9 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Iterator
 
+from app.attribution import DEFAULT_DOWNLOADER_BOTS
 from app.prompts import DEFAULT_SYSTEM_PROMPT, get_default_categories
+from app.transcriber import TranscriptionConfig
 
 
 def utc_now_iso() -> str:
@@ -159,6 +161,55 @@ class Database:
 
     def set_recap_language(self, language: str) -> None:
         self.set_setting("recap_language", language.strip() or "auto")
+
+    def get_downloader_bots(self) -> list[str]:
+        raw = self.get_setting("downloader_bots")
+        if raw is None:
+            return list(DEFAULT_DOWNLOADER_BOTS)
+        try:
+            parsed = json.loads(raw)
+            if isinstance(parsed, list):
+                return [str(x).strip() for x in parsed if str(x).strip()]
+        except json.JSONDecodeError:
+            pass
+        return list(DEFAULT_DOWNLOADER_BOTS)
+
+    def set_downloader_bots(self, bots: list[str]) -> None:
+        cleaned = [b.strip() for b in bots if b and b.strip()]
+        self.set_setting("downloader_bots", json.dumps(cleaned, ensure_ascii=False))
+
+    def get_transcription_config(self) -> TranscriptionConfig:
+        raw = self.get_setting("transcription_config")
+        if not raw:
+            return TranscriptionConfig()
+        try:
+            d = json.loads(raw)
+            return TranscriptionConfig(
+                enabled=bool(d.get("enabled", True)),
+                model_size=str(d.get("model_size", "large-v3-turbo")),
+                device=str(d.get("device", "auto")),
+                language=d.get("language") or None,
+                transcribe_videos=bool(d.get("transcribe_videos", False)),
+                max_file_mb=int(d.get("max_file_mb", 25)),
+            )
+        except Exception:
+            return TranscriptionConfig()
+
+    def set_transcription_config(self, cfg: TranscriptionConfig) -> None:
+        self.set_setting(
+            "transcription_config",
+            json.dumps(
+                {
+                    "enabled": cfg.enabled,
+                    "model_size": cfg.model_size,
+                    "device": cfg.device,
+                    "language": cfg.language,
+                    "transcribe_videos": cfg.transcribe_videos,
+                    "max_file_mb": cfg.max_file_mb,
+                },
+                ensure_ascii=False,
+            ),
+        )
 
     # ---- Chats & Members ----
 
@@ -422,6 +473,46 @@ class Database:
                 msg_rows,
             )
         return len(msg_rows)
+
+    def get_recent_messages(
+        self,
+        chat_id: int,
+        before_ts: int,
+        window_seconds: int = 180,
+        limit: int = 30,
+    ) -> list[dict[str, Any]]:
+        """Fetch recent messages in chronological order for downloader-bot link matching."""
+        min_ts = before_ts - window_seconds
+        with self.connect() as conn:
+            rows = conn.execute(
+                """
+                SELECT *
+                FROM messages
+                WHERE chat_id = ?
+                  AND sent_timestamp >= ?
+                  AND sent_timestamp <= ?
+                ORDER BY sent_timestamp ASC, message_id ASC
+                LIMIT ?
+                """,
+                (chat_id, min_ts, before_ts, limit),
+            ).fetchall()
+            return [dict(r) for r in rows]
+
+    def get_message_by_id(self, chat_id: int, message_id: int) -> dict[str, Any] | None:
+        with self.connect() as conn:
+            row = conn.execute(
+                "SELECT * FROM messages WHERE chat_id = ? AND message_id = ?",
+                (chat_id, message_id),
+            ).fetchone()
+            return dict(row) if row else None
+
+    def delete_message(self, chat_id: int, message_id: int) -> bool:
+        with self.connect() as conn:
+            cur = conn.execute(
+                "DELETE FROM messages WHERE chat_id = ? AND message_id = ?",
+                (chat_id, message_id),
+            )
+            return cur.rowcount > 0
 
     def get_messages_for_year(self, chat_id: int, year: int) -> list[dict[str, Any]]:
         """Fetch all messages in a chat from Jan 1st 00:00:00 UTC to Dec 31st 23:59:59 UTC of `year`."""

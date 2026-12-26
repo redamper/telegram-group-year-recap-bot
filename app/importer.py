@@ -3,11 +3,23 @@
 from __future__ import annotations
 
 import json
+import logging
 import random
 from datetime import datetime, timedelta, timezone
+from pathlib import Path
 from typing import Any
 
+from app.attribution import (
+    DOWNLOADER_MEDIA_TYPES,
+    find_matching_link_record,
+    is_downloader_bot,
+    merge_text_and_transcript,
+    strip_urls,
+)
 from app.database import Database
+from app.transcriber import transcriber
+
+logger = logging.getLogger(__name__)
 
 
 def _flatten_telegram_text(raw_text: Any) -> str:
@@ -72,16 +84,41 @@ def _count_export_reactions(msg: dict[str, Any]) -> int:
     return total
 
 
+def _resolve_export_media_file(export_dir: Path | None, msg: dict[str, Any]) -> Path | None:
+    if export_dir is None:
+        return None
+    rel = msg.get("file")
+    if not rel or not isinstance(rel, str):
+        return None
+    # Telegram Desktop writes "(File not included. Change data exporting settings to download.)"
+    if rel.startswith("("):
+        return None
+    candidate = (export_dir / rel).resolve()
+    try:
+        candidate.relative_to(export_dir.resolve())
+    except ValueError:
+        return None
+    return candidate if candidate.is_file() else None
+
+
 def import_telegram_export(
     db: Database,
     raw_bytes: bytes,
     override_chat_id: int | None = None,
     year_filter: int | None = None,
+    export_dir: Path | None = None,
+    transcribe_media: bool = False,
 ) -> dict[str, Any]:
     """Import a Telegram Desktop `result.json` export into SQLite.
 
-    Supports both single-chat exports (root has `name`, `id`, `messages`)
-    and full-account exports (root has `chats.list`).
+    - Supports both single-chat exports (root has `name`, `id`, `messages`)
+      and full-account exports (root has `chats.list`).
+    - Automatically attributes videos sent by configured downloader bots
+      (e.g., `TikArchive 🇺🇦 | TikTok Downloader`) back to the human member
+      who posted the preceding link, replacing their link message.
+    - When `export_dir` is provided and `transcribe_media=True`, locally
+      transcribes voice messages / video notes (and optionally videos) using
+      faster-whisper and binds each transcript to its sender.
     """
     payload = json.loads(raw_bytes.decode("utf-8"))
 
@@ -95,8 +132,16 @@ def import_telegram_export(
     else:
         raise ValueError("Unrecognized Telegram JSON format. Expected Telegram Desktop 'result.json'.")
 
+    downloader_bots = db.get_downloader_bots()
+    t_cfg = db.get_transcription_config()
+    can_transcribe = bool(
+        transcribe_media and export_dir is not None and t_cfg.enabled and transcriber.is_available()
+    )
+
     imported_chats: list[dict[str, Any]] = []
     total_imported = 0
+    total_attributed = 0
+    total_transcribed = 0
 
     for chat_obj in chats_to_import:
         raw_id = chat_obj.get("id", 0)
@@ -107,6 +152,9 @@ def import_telegram_export(
         chat_type = str(chat_obj.get("type") or "supergroup")
 
         records: list[dict[str, Any]] = []
+        chat_attributed = 0
+        chat_transcribed = 0
+
         for msg in chat_obj.get("messages", []):
             if not isinstance(msg, dict) or msg.get("type") != "message":
                 continue
@@ -124,6 +172,44 @@ def import_telegram_export(
             text = _flatten_telegram_text(msg.get("text", "")).strip()
             msg_type, media_emoji = _detect_export_message_type(msg)
             reply_id = msg.get("reply_to_message_id")
+            reply_id_int = int(reply_id) if reply_id is not None else None
+            reactions_count = _count_export_reactions(msg)
+
+            # Handle downloader bots (e.g., TikArchive 🇺🇦 | TikTok Downloader)
+            if is_downloader_bot(display_name, None, downloader_bots):
+                if msg_type not in DOWNLOADER_MEDIA_TYPES:
+                    continue
+                matched = find_matching_link_record(
+                    records[-30:],
+                    bot_sent_ts=sent_ts,
+                    reply_to_message_id=reply_id_int,
+                    window_seconds=180,
+                )
+                if not matched:
+                    continue
+
+                # Replace the human's link message with this downloaded video
+                user_id = matched["user_id"]
+                display_name = matched["user_display_name"]
+                text = strip_urls(matched.get("text"))
+                reactions_count = max(reactions_count, int(matched.get("reactions_count") or 0))
+                records.remove(matched)
+                chat_attributed += 1
+
+            # Optional local Whisper transcription of voice/video files in the export folder
+            if can_transcribe and (
+                msg_type in ("voice", "video_note")
+                or (msg_type == "video" and t_cfg.transcribe_videos)
+            ):
+                media_path = _resolve_export_media_file(export_dir, msg)
+                if media_path is not None:
+                    try:
+                        transcript = transcriber.transcribe_file(media_path, t_cfg)
+                        if transcript:
+                            text = merge_text_and_transcript(text, transcript, msg_type)
+                            chat_transcribed += 1
+                    except Exception as exc:
+                        logger.warning("Export transcription failed for %s: %s", media_path.name, exc)
 
             records.append(
                 {
@@ -134,9 +220,9 @@ def import_telegram_export(
                     "text": text,
                     "message_type": msg_type,
                     "media_emoji": media_emoji,
-                    "reply_to_message_id": int(reply_id) if reply_id is not None else None,
+                    "reply_to_message_id": reply_id_int,
                     "forwarded_from": str(msg["forwarded_from"]) if msg.get("forwarded_from") else None,
-                    "reactions_count": _count_export_reactions(msg),
+                    "reactions_count": reactions_count,
                     "sent_at": sent_iso,
                     "sent_timestamp": sent_ts,
                 }
@@ -144,14 +230,55 @@ def import_telegram_export(
 
         count = db.bulk_insert_messages(chat_id, chat_title, chat_type, records)
         total_imported += count
+        total_attributed += chat_attributed
+        total_transcribed += chat_transcribed
         imported_chats.append(
-            {"chat_id": chat_id, "title": chat_title, "messages_imported": count}
+            {
+                "chat_id": chat_id,
+                "title": chat_title,
+                "messages_imported": count,
+                "downloader_bot_attributed": chat_attributed,
+                "transcribed_count": chat_transcribed,
+            }
         )
 
     return {
         "chats": imported_chats,
         "total_messages_imported": total_imported,
+        "downloader_bot_attributed": total_attributed,
+        "transcribed_count": total_transcribed,
     }
+
+
+def import_telegram_export_folder(
+    db: Database,
+    folder_path: Path | str,
+    *,
+    override_chat_id: int | None = None,
+    year_filter: int | None = None,
+    transcribe_media: bool = True,
+) -> dict[str, Any]:
+    """Import a local Telegram Desktop export folder containing `result.json` + media subfolders."""
+    folder = Path(folder_path).expanduser()
+    if folder.is_file() and folder.name.endswith(".json"):
+        json_file = folder
+        folder = folder.parent
+    else:
+        json_file = folder / "result.json"
+
+    if not json_file.is_file():
+        raise FileNotFoundError(
+            f"Could not find 'result.json' inside '{folder}'. Export your chat as Machine-readable JSON first."
+        )
+
+    return import_telegram_export(
+        db,
+        json_file.read_bytes(),
+        override_chat_id=override_chat_id,
+        year_filter=year_filter,
+        export_dir=folder,
+        transcribe_media=transcribe_media,
+    )
 
 
 def generate_demo_group(db: Database, year: int | None = None) -> dict[str, Any]:

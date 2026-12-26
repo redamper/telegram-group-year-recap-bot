@@ -504,7 +504,7 @@ def format_analytics_for_llm(analytics: dict[str, Any]) -> str:
             f"{idx}. **{m['display_name']}**{handle}: {m['message_count']} msgs ({m['share_pct']}%), "
             f"{m['word_count']} words (avg {m['avg_words_per_msg']}/msg), "
             f"3AM={m['night_owl_count']}, voice/video_notes={m['podcast_total']}, "
-            f"stickers/GIFs/photos={m['meme_total']}, links={m['link_count']}, "
+            f"videos/reels={m['video_count']}, stickers/GIFs/photos={m['meme_total']}, links={m['link_count']}, "
             f"CAPS={m['caps_count']}, replies_recv={m['replies_received']}, "
             f"reactions_recv={m['reactions_received']}, max_burst={m['longest_burst']}, "
             f"top_emojis=[{emojis}], top_words=[{words}]"

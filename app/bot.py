@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import asyncio
 import logging
+import tempfile
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Awaitable, Callable
@@ -17,7 +19,15 @@ from telegram.ext import (
 )
 
 from app.analytics import compute_year_analytics
+from app.attribution import (
+    DOWNLOADER_MEDIA_TYPES,
+    find_matching_link_record,
+    is_downloader_bot,
+    merge_text_and_transcript,
+    strip_urls,
+)
 from app.database import Database
+from app.transcriber import transcriber
 
 logger = logging.getLogger(__name__)
 
@@ -209,27 +219,112 @@ class TelegramBotManager:
 
     # ---- Telegram Handlers ----
 
+    async def _maybe_transcribe_telegram_media(
+        self,
+        msg: Message,
+        msg_type: str,
+    ) -> str:
+        """Download and locally transcribe voice/video messages if enabled in settings."""
+        cfg = self.db.get_transcription_config()
+        if not cfg.enabled or not transcriber.is_available():
+            return ""
+
+        should_transcribe = msg_type in ("voice", "video_note") or (
+            msg_type == "video" and cfg.transcribe_videos
+        )
+        if not should_transcribe:
+            return ""
+
+        media_obj = msg.voice or msg.video_note or msg.video
+        if not media_obj:
+            return ""
+
+        max_bytes = max(cfg.max_file_mb, 1) * 1024 * 1024
+        file_size = getattr(media_obj, "file_size", None) or 0
+        if file_size > max_bytes:
+            return ""
+
+        suffix = ".ogg" if msg_type == "voice" else ".mp4"
+        tmp_path: Path | None = None
+        try:
+            tg_file = await media_obj.get_file()
+            with tempfile.NamedTemporaryFile(delete=False, suffix=suffix) as tmp:
+                tmp_path = Path(tmp.name)
+            await tg_file.download_to_drive(custom_path=str(tmp_path))
+            return await asyncio.to_thread(transcriber.transcribe_file, tmp_path, cfg)
+        except Exception as exc:
+            logger.warning("Failed to transcribe %s message %s: %s", msg_type, msg.message_id, exc)
+            return ""
+        finally:
+            if tmp_path and tmp_path.exists():
+                try:
+                    tmp_path.unlink()
+                except OSError:
+                    pass
+
     async def _on_group_message(self, update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
         msg = update.effective_message
         chat = update.effective_chat
         user = update.effective_user
         if not msg or not chat or not user:
             return
-        if user.is_bot:
-            return
 
-        text = (msg.text or msg.caption or "").strip()
         msg_type, media_emoji = _extract_message_type(msg)
         reply_to = msg.reply_to_message.message_id if msg.reply_to_message else None
         forwarded_from = _extract_forward_label(msg)
         sent_at = msg.date or datetime.now(timezone.utc)
+        if sent_at.tzinfo is None:
+            sent_at = sent_at.replace(tzinfo=timezone.utc)
+        sent_ts = int(sent_at.timestamp())
+
+        target_user_id = str(user.id)
+        target_display_name = user.full_name or user.username or str(user.id)
+        target_username = user.username
+        text = (msg.text or msg.caption or "").strip()
+
+        if user.is_bot:
+            downloader_bots = self.db.get_downloader_bots()
+            if not (
+                is_downloader_bot(target_display_name, target_username, downloader_bots)
+                and msg_type in DOWNLOADER_MEDIA_TYPES
+            ):
+                return
+
+            # Match back to the human who posted the TikTok/Reels/Shorts link
+            matched: dict[str, Any] | None = None
+            if reply_to is not None:
+                matched = self.db.get_message_by_id(chat.id, reply_to)
+            if matched is None:
+                recent = self.db.get_recent_messages(chat.id, before_ts=sent_ts, window_seconds=180)
+                matched = find_matching_link_record(
+                    recent,
+                    bot_sent_ts=sent_ts,
+                    reply_to_message_id=reply_to,
+                    window_seconds=180,
+                )
+            if not matched:
+                return
+
+            # Attribute this downloaded video to the human who sent the link,
+            # replacing their link message as if they sent the video directly.
+            target_user_id = str(matched["user_id"])
+            target_display_name = str(matched["user_display_name"])
+            target_username = matched.get("username")
+            human_commentary = strip_urls(matched.get("text"))
+            text = human_commentary
+            self.db.delete_message(chat.id, int(matched["message_id"]))
+
+        # Transcribe voice / video_note (and optionally video) locally and bind to target person
+        transcript = await self._maybe_transcribe_telegram_media(msg, msg_type)
+        if transcript:
+            text = merge_text_and_transcript(text, transcript, msg_type)
 
         self.db.save_message(
             chat_id=chat.id,
             message_id=msg.message_id,
-            user_id=str(user.id),
-            user_display_name=user.full_name or user.username or str(user.id),
-            username=user.username,
+            user_id=target_user_id,
+            user_display_name=target_display_name,
+            username=target_username,
             text=text,
             message_type=msg_type,
             media_emoji=media_emoji,
@@ -239,7 +334,7 @@ class TelegramBotManager:
             sent_at=sent_at,
             chat_title=chat.title or f"Group {chat.id}",
             chat_type=str(chat.type),
-            is_bot=bool(user.is_bot),
+            is_bot=False,
         )
 
     async def _cmd_status(self, update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
