@@ -24,6 +24,7 @@ CARD_WIDTH = 1080
 CARD_HEIGHT = 1350
 MARGIN_X = 72
 CONTENT_W = CARD_WIDTH - MARGIN_X * 2
+TOTAL_SLIDES = 5
 
 # Warm Editorial Almanac palette (high-contrast matte ink & paper — see DESIGN.md)
 PAPER_DARK = (20, 19, 17)       # #141311
@@ -104,11 +105,20 @@ STRINGS: dict[str, dict[str, Any]] = {
             "monologue_king": ("Monologue Champion", "{val} in a row"),
             "gone_not_forgotten": ("Gone, but not forgotten", "{val}x kicked"),
         },
+        # Card 5
+        "c5_title": "Most Discussed Themes",
+        "themes_src_text": "Text",
+        "themes_src_voice": "Voice",
+        "themes_src_video": "Video",
+        "themes_mentions": "{n} mentions",
+        "themes_empty": "Not enough text, voice, or video transcripts to extract themes yet.",
+        "themes_breakdown": "Text {t} · Voice {v} · Video {vid}",
         "meta_titles": {
             "overview": ("Year in Numbers", "Totals, streak, busiest day & peak hour"),
             "activity": ("Activity Pulse", "Monthly (Jan-Dec) & hourly activity charts"),
             "leaderboard": ("Top Contributors", "Gold, Silver & Bronze podium + full leaderboard"),
             "awards": ("Funny Category Awards", "Gold, Silver & Bronze winners across categories"),
+            "themes": ("Most Discussed Themes", "Top topics from text, voice & video transcripts"),
         },
     },
     "uk": {
@@ -166,11 +176,20 @@ STRINGS: dict[str, dict[str, Any]] = {
             "monologue_king": ("Чемпіон монологів", "{val} підряд"),
             "gone_not_forgotten": ("Пішли, але не забуті", "{val}x кік"),
         },
+        # Card 5
+        "c5_title": "Найобговорюваніші теми",
+        "themes_src_text": "Текст",
+        "themes_src_voice": "Голос",
+        "themes_src_video": "Відео",
+        "themes_mentions": "{n} згадок",
+        "themes_empty": "Ще недостатньо текстових, голосових чи відеоповідомлень для тем.",
+        "themes_breakdown": "Текст {t} · Голос {v} · Відео {vid}",
         "meta_titles": {
             "overview": ("Рік у цифрах", "Загальна статистика, серія та пікові моменти"),
             "activity": ("Пульс активності", "Графіки активності по місяцях і годинах"),
             "leaderboard": ("Топ учасників", "Подіум Золото/Срібло/Бронза та лідерборд"),
             "awards": ("Номінації року", "Золото, Срібло та Бронза в кожній категорії"),
+            "themes": ("Найобговорюваніші теми", "Головні теми з тексту, голосових та відео"),
         },
     },
 }
@@ -473,7 +492,7 @@ def _render_overview_card(analytics: dict[str, Any], out_path: Path, t: dict[str
         draw.text((sub_right - sub_w, ry + 15), h_sub, fill=INK_DIM, font=f_row_sub)
         draw.text((val_right - val_w, ry + 9), h_val, fill=val_color, font=f_row_val)
 
-    _draw_footer(draw, 1, 4, t)
+    _draw_footer(draw, 1, TOTAL_SLIDES, t)
     img.save(out_path, format="PNG", optimize=True)
 
 
@@ -620,7 +639,7 @@ def _render_activity_card(analytics: dict[str, Any], out_path: Path, t: dict[str
             lw = _text_width(draw, lbl, f_axis)
             draw.text((bx0 + (h_bar_w - lw) / 2, h_bottom + 18), lbl, fill=INK_MUTED, font=f_axis)
 
-    _draw_footer(draw, 2, 4, t)
+    _draw_footer(draw, 2, TOTAL_SLIDES, t)
     img.save(out_path, format="PNG", optimize=True)
 
 
@@ -736,7 +755,7 @@ def _render_leaderboard_card(analytics: dict[str, Any], out_path: Path, t: dict[
 
             draw.text((name_x, ry + 70), _fit_text(draw, _format_member_habits(m, t), f_meta, b_x1 - b_x0), fill=INK_MUTED, font=f_meta)
 
-    _draw_footer(draw, 3, 4, t)
+    _draw_footer(draw, 3, TOTAL_SLIDES, t)
     img.save(out_path, format="PNG", optimize=True)
 
 
@@ -854,7 +873,225 @@ def _render_awards_card(analytics: dict[str, Any], out_path: Path, t: dict[str, 
                 draw.line([(MARGIN_X, cy0), (CARD_WIDTH - MARGIN_X, cy0)], fill=RULE, width=1)
             _draw_award_block(MARGIN_X, cy0, CONTENT_W, closing, is_lead=(num_pair_rows == 0))
 
-    _draw_footer(draw, 4, 4, t)
+    _draw_footer(draw, 4, TOTAL_SLIDES, t)
+    img.save(out_path, format="PNG", optimize=True)
+
+
+# ---- Card 5: Most Discussed Themes (Text + Voice + Video) ----
+
+def _draw_stacked_modality_bar(
+    draw: ImageDraw.ImageDraw,
+    x0: int,
+    y0: int,
+    x1: int,
+    height: int,
+    *,
+    text_n: int,
+    voice_n: int,
+    video_n: int,
+    max_total: int,
+    is_lead: bool = False,
+) -> None:
+    """Draw a clean proportional stacked bar encoding Text (Vermilion/Stone), Voice (Sage), Video (Gold)."""
+    radius = max(height // 2, 2)
+    draw.rounded_rectangle((x0, y0, x1, y0 + height), radius=radius, fill=SURFACE_ALT)
+
+    total = text_n + voice_n + video_n
+    if total <= 0 or max_total <= 0:
+        return
+
+    full_w = max(int((x1 - x0) * (total / max_total)), 18)
+    segments = [
+        (text_n, VERMILION if is_lead else STONE_BAR),
+        (voice_n, SAGE),
+        (video_n, GOLD),
+    ]
+    active = [(n, col) for n, col in segments if n > 0]
+    if not active:
+        return
+
+    # Allocate widths cleanly so sum == full_w and non-zero segments remain visible
+    raw_widths = [max(int(round(full_w * (n / total))), 6) for n, _ in active]
+    diff = full_w - sum(raw_widths)
+    if diff != 0:
+        raw_widths[0] = max(raw_widths[0] + diff, 4)
+
+    cx = x0
+    for idx, ((_, col), seg_w) in enumerate(zip(active, raw_widths)):
+        sx1 = min(cx + seg_w, x0 + full_w)
+        if sx1 <= cx:
+            continue
+        if len(active) == 1:
+            draw.rounded_rectangle((cx, y0, sx1, y0 + height), radius=radius, fill=col)
+        else:
+            draw.rectangle((cx, y0, sx1, y0 + height), fill=col)
+            if idx == 0:
+                draw.rounded_rectangle((cx, y0, min(cx + radius * 2, sx1), y0 + height), radius=radius, fill=col)
+            if idx == len(active) - 1:
+                draw.rounded_rectangle((max(sx1 - radius * 2, cx), y0, sx1, y0 + height), radius=radius, fill=col)
+        cx = sx1
+
+
+def _render_themes_card(analytics: dict[str, Any], out_path: Path, t: dict[str, Any]) -> None:
+    img = _make_canvas()
+    draw = ImageDraw.Draw(img)
+
+    y = _draw_header(
+        draw,
+        title=t["c5_title"],
+        chat_title=analytics["chat_title"],
+        year=analytics["year"],
+        t=t,
+    )
+
+    is_uk = t is STRINGS["uk"]
+    themes = (analytics.get("discussed_themes") or [])[:6]
+    sources = analytics.get("theme_sources") or {"text": 0, "voice": 0, "video": 0, "total": 0}
+
+    # 1. Source Modality Strip (Text / Voice / Video analyzed counts + color key)
+    f_src_lbl = _load_sans_font(20, weight=500)
+    f_src_val = _load_mono_font(24, semibold=True)
+
+    src_y = y + 4
+    src_items = [
+        (t["themes_src_text"], sources.get("text", 0), VERMILION),
+        (t["themes_src_voice"], sources.get("voice", 0), SAGE),
+        (t["themes_src_video"], sources.get("video", 0), GOLD),
+    ]
+    col_w = CONTENT_W // 3
+    for idx, (lbl, cnt, color) in enumerate(src_items):
+        cx = MARGIN_X + idx * col_w
+        if idx > 0:
+            draw.line([(cx - 18, src_y + 4), (cx - 18, src_y + 52)], fill=RULE, width=1)
+        pad_l = 12 if idx > 0 else 0
+        draw.rectangle((cx + pad_l, src_y + 16, cx + pad_l + 12, src_y + 28), fill=color)
+        draw.text((cx + pad_l + 22, src_y + 10), lbl, fill=INK_MUTED, font=f_src_lbl)
+        cnt_str = f"{cnt:,}"
+        cw = _text_width(draw, cnt_str, f_src_val)
+        right_edge = CARD_WIDTH - MARGIN_X if idx == 2 else cx + col_w - 28
+        draw.text((right_edge - cw, src_y + 8), cnt_str, fill=INK_PRIMARY, font=f_src_val)
+
+    draw.line([(MARGIN_X, src_y + 66), (CARD_WIDTH - MARGIN_X, src_y + 66)], fill=RULE, width=1)
+
+    content_y = src_y + 90
+    f_spot_rank = _load_display_font(42, weight=700)
+    f_spot_title = _load_display_font(30, weight=700)
+    f_spot_stat = _load_mono_font(22, semibold=True)
+    f_spot_meta = _load_sans_font(19, weight=400)
+    f_spot_split = _load_mono_font(17, semibold=False)
+
+    f_rank = _load_mono_font(22, semibold=True)
+    f_title = _load_sans_font(24, weight=600)
+    f_stat = _load_mono_font(20, semibold=True)
+    f_meta = _load_sans_font(18, weight=400)
+    f_split = _load_mono_font(16, semibold=False)
+
+    if not themes:
+        draw.text((MARGIN_X, content_y + 30), _fit_text(draw, t["themes_empty"], f_title, CONTENT_W), fill=INK_MUTED, font=f_title)
+    else:
+        max_mentions = max((th["total_mentions"] for th in themes), default=1) or 1
+
+        # 2. Lead Theme Spotlight (#1)
+        lead = themes[0]
+        lead_title = lead["title_uk"] if is_uk else lead["title_en"]
+        sp_y0, sp_y1 = content_y, content_y + 190
+        draw.rounded_rectangle((MARGIN_X, sp_y0, CARD_WIDTH - MARGIN_X, sp_y1), radius=14, fill=SURFACE, outline=RULE, width=1)
+
+        draw.text((MARGIN_X + 30, sp_y0 + 26), "01", fill=VERMILION, font=f_spot_rank)
+
+        stat_str = t["themes_mentions"].format(n=f"{lead['total_mentions']:,}")
+        sw = _text_width(draw, stat_str, f_spot_stat)
+        draw.text((CARD_WIDTH - MARGIN_X - 30 - sw, sp_y0 + 36), stat_str, fill=VERMILION, font=f_spot_stat)
+
+        spot_x = MARGIN_X + 132
+        title_avail = (CARD_WIDTH - MARGIN_X - 30 - int(sw) - 24) - spot_x
+        draw.text((spot_x, sp_y0 + 30), _fit_text(draw, lead_title, f_spot_title, max(title_avail, 180)), fill=INK_PRIMARY, font=f_spot_title)
+
+        bar_x1 = CARD_WIDTH - MARGIN_X - 30
+        _draw_stacked_modality_bar(
+            draw,
+            spot_x,
+            sp_y0 + 96,
+            bar_x1,
+            10,
+            text_n=lead.get("text_mentions", 0),
+            voice_n=lead.get("voice_mentions", 0),
+            video_n=lead.get("video_mentions", 0),
+            max_total=max_mentions,
+            is_lead=True,
+        )
+
+        split_str = t["themes_breakdown"].format(
+            t=lead.get("text_mentions", 0),
+            v=lead.get("voice_mentions", 0),
+            vid=lead.get("video_mentions", 0),
+        )
+        spw = _text_width(draw, split_str, f_spot_split)
+        draw.text((bar_x1 - spw, sp_y0 + 132), split_str, fill=INK_DIM, font=f_spot_split)
+
+        kw_str = " · ".join(lead.get("top_keywords", [])[:3])
+        if kw_str:
+            draw.text(
+                (spot_x, sp_y0 + 130),
+                _fit_text(draw, kw_str, f_spot_meta, max(int(bar_x1 - spw - spot_x - 20), 100)),
+                fill=INK_MUTED,
+                font=f_spot_meta,
+            )
+
+        # 3. Remaining Themes (#2..#6) in clean hairline-separated editorial ledger
+        rest = themes[1:]
+        if rest:
+            list_y0 = sp_y1 + 24
+            avail_h = (CARD_HEIGHT - 116) - list_y0
+            row_h = min(134, avail_h // max(len(rest), 1))
+
+            for idx, th in enumerate(rest, start=2):
+                ry = list_y0 + (idx - 2) * row_h
+                if idx > 2:
+                    draw.line([(MARGIN_X, ry), (CARD_WIDTH - MARGIN_X, ry)], fill=RULE_SUBTLE, width=1)
+
+                th_title = th["title_uk"] if is_uk else th["title_en"]
+                draw.text((MARGIN_X + 8, ry + 20), f"{idx:02d}", fill=INK_DIM, font=f_rank)
+
+                cnt_str = t["themes_mentions"].format(n=f"{th['total_mentions']:,}")
+                cw = _text_width(draw, cnt_str, f_stat)
+                draw.text((CARD_WIDTH - MARGIN_X - cw, ry + 22), cnt_str, fill=INK_PRIMARY, font=f_stat)
+
+                name_x = MARGIN_X + 74
+                name_avail = (CARD_WIDTH - MARGIN_X - int(cw) - 24) - name_x
+                draw.text((name_x, ry + 18), _fit_text(draw, th_title, f_title, max(name_avail, 160)), fill=INK_PRIMARY, font=f_title)
+
+                _draw_stacked_modality_bar(
+                    draw,
+                    name_x,
+                    ry + 62,
+                    CARD_WIDTH - MARGIN_X,
+                    7,
+                    text_n=th.get("text_mentions", 0),
+                    voice_n=th.get("voice_mentions", 0),
+                    video_n=th.get("video_mentions", 0),
+                    max_total=max_mentions,
+                    is_lead=False,
+                )
+
+                r_split = t["themes_breakdown"].format(
+                    t=th.get("text_mentions", 0),
+                    v=th.get("voice_mentions", 0),
+                    vid=th.get("video_mentions", 0),
+                )
+                rsw = _text_width(draw, r_split, f_split)
+                draw.text((CARD_WIDTH - MARGIN_X - rsw, ry + 84), r_split, fill=INK_DIM, font=f_split)
+
+                r_kw = " · ".join(th.get("top_keywords", [])[:3])
+                if r_kw:
+                    draw.text(
+                        (name_x, ry + 82),
+                        _fit_text(draw, r_kw, f_meta, max(int(CARD_WIDTH - MARGIN_X - rsw - name_x - 20), 100)),
+                        fill=INK_MUTED,
+                        font=f_meta,
+                    )
+
+    _draw_footer(draw, 5, TOTAL_SLIDES, t)
     img.save(out_path, format="PNG", optimize=True)
 
 
@@ -865,6 +1102,7 @@ CARD_SPECS = [
     ("activity", "02_activity.png", _render_activity_card),
     ("leaderboard", "03_leaderboard.png", _render_leaderboard_card),
     ("awards", "04_awards.png", _render_awards_card),
+    ("themes", "05_themes.png", _render_themes_card),
 ]
 
 

@@ -11,6 +11,10 @@ from app.database import Database
 from app.prompts import resolve_member_nickname
 
 URL_RE = re.compile(r"https?://\S+|www\.\S+|t\.me/\S+", re.IGNORECASE)
+_MEDIA_TAG_RE = re.compile(
+    r"\[(?:voice|video\s*note|video|sticker|photo|gif|animation|audio|document)\]",
+    re.IGNORECASE,
+)
 WORD_RE = re.compile(r"[a-zA-Zа-яА-ЯёЁіїєґІЇЄҐ0-9']{3,}")
 EMOJI_RE = re.compile(
     "["
@@ -24,16 +28,140 @@ LAUGH_RE = re.compile(
 )
 
 STOPWORDS = {
+    # English
     "the", "and", "for", "that", "this", "with", "you", "are", "was", "have",
     "from", "not", "but", "what", "all", "were", "when", "your", "can", "just",
     "like", "about", "they", "out", "get", "one", "would", "there", "been",
     "will", "more", "some", "into", "than", "then", "them", "only", "also",
     "its", "really", "very", "here", "how", "why", "who", "did", "does", "dont",
     "don't", "cant", "can't", "thats", "that's", "youre", "going", "know",
-    "что", "это", "как", "так", "для", "или", "все", "уже", "еще", "просто",
-    "если", "там", "тут", "вот", "был", "была", "было", "будет", "меня", "тебя",
-    "але", "що", "це", "як", "так", "для", "або", "вже", "ще", "просто", "якщо",
+    "yeah", "okay", "still", "even", "much", "many", "well", "good", "nice",
+    "wait", "look", "need", "want", "make", "made", "time", "today", "tomorrow",
+    "yesterday", "could", "should", "their", "where", "back", "over", "think",
+    "right", "actually", "literally", "someone", "something", "everyone",
+    "voice", "video", "note", "sticker", "photo", "message", "messages", "sent",
+    # Russian
+    "что", "это", "как", "так", "для", "или", "все", "уже", "еще", "ещё", "просто",
+    "если", "там", "тут", "вот", "был", "была", "было", "были", "будет", "меня",
+    "тебя", "привет", "хорошо", "можно", "надо", "сейчас", "потом", "очень",
+    "вообще", "кстати", "типа", "короче", "давай", "когда", "почему", "тоже",
+    # Ukrainian
+    "але", "що", "це", "як", "для", "або", "вже", "ще", "якщо", "привіт", "добре",
+    "давай", "можна", "треба", "буде", "мене", "тебе", "його", "вона", "вони",
+    "коли", "куди", "чому", "також", "було", "були", "буду", "немає", "тільки",
+    "через", "після", "перед", "зараз", "потім", "завжди", "ніколи", "усім",
+    "всім", "дуже", "може", "сьогодні", "завтра", "вчора", "просто", "навіть",
+    "повідомлення", "номер",
 }
+
+# Semantic theme definitions (EN + UK + RU keyword stems)
+THEME_DEFINITIONS: list[dict[str, Any]] = [
+    {
+        "id": "work_tech",
+        "title_en": "Work, Tech & Coding",
+        "title_uk": "Робота, IT та код",
+        "exact": {"git", "api", "sql", "llm", "gpu", "cpu", "bug", "dev", "код", "баг"},
+        "prefixes": (
+            "deploy", "prod", "code", "codin", "server", "work", "office", "meeting",
+            "deadline", "startup", "project", "client", "salary", "zoom", "jira",
+            "python", "docker", "release", "commit", "feature", "founder", "launch",
+            "робот", "офіс", "проєкт", "проект", "дедлайн", "сервер", "зарплат",
+            "мітинг", "клієнт", "бізнес", "стартап", "працю", "запуск", "реліз",
+            "работ", "офис", "клиент", "бизнес", "созвон",
+        ),
+    },
+    {
+        "id": "food_coffee",
+        "title_en": "Food, Coffee & Drinks",
+        "title_uk": "Їжа, кава та напої",
+        "exact": {"bar", "pub", "eat", "tea", "бар", "паб", "їжа", "їсти", "чай"},
+        "prefixes": (
+            "coffee", "pizza", "sushi", "burger", "beer", "wine", "lunch", "dinner",
+            "breakfast", "food", "restaurant", "drink", "cafe", "ramen", "taco",
+            "кав", "піц", "суш", "бургер", "пив", "вин", "обід", "вечер", "снідан",
+            "ресторан", "кафе", "шаурм", "борщ", "вареник", "смачн",
+            "кофе", "пицц", "ужин", "завтрак", "вкусн",
+        ),
+    },
+    {
+        "id": "travel_places",
+        "title_en": "Travel, Trips & Places",
+        "title_uk": "Подорожі та локації",
+        "exact": {"map", "bus", "car", "kyiv", "lviv", "київ", "львів", "море", "гори"},
+        "prefixes": (
+            "trip", "travel", "flight", "hotel", "train", "metro", "taxi", "uber",
+            "airport", "vacation", "beach", "mountain", "europe", "city", "park",
+            "поїздк", "подорож", "літак", "готель", "потяг", "метро", "такс",
+            "відпустк", "карпат", "вокзал", "аеропорт", "квиток", "дорог",
+            "поездк", "путешеств", "самолет", "отпуск", "билет",
+        ),
+    },
+    {
+        "id": "entertainment",
+        "title_en": "Movies, Music & Games",
+        "title_uk": "Кіно, музика та ігри",
+        "exact": {"cs2", "dota", "film", "song", "game", "кіно", "гра", "ігри", "ігор", "кино"},
+        "prefixes": (
+            "movie", "series", "netflix", "youtube", "music", "concert", "gaming",
+            "steam", "playstation", "xbox", "anime", "podcast", "tiktok", "reels",
+            "track", "album", "spotify", "trailer", "episode", "cinema",
+            "фільм", "серіал", "музик", "пісн", "концерт", "стім", "аніме",
+            "подкаст", "тікток", "рілс", "трек", "альбом", "грати", "гейм",
+            "фильм", "сериал", "музык", "песн", "игр",
+        ),
+    },
+    {
+        "id": "sports_health",
+        "title_en": "Sports, Gym & Sleep",
+        "title_uk": "Спорт, зал і здоров'я",
+        "exact": {"gym", "run", "fit", "зал", "біг", "сон", "бег"},
+        "prefixes": (
+            "workout", "running", "football", "soccer", "tennis", "sleep", "tired",
+            "doctor", "health", "sport", "bike", "swim", "marathon", "training",
+            "тренув", "футбол", "теніс", "спати", "втом", "лікар", "здоров",
+            "спорт", "велик", "басейн", "пробіжк",
+            "тренир", "врач", "здоров",
+        ),
+    },
+    {
+        "id": "memes_chaos",
+        "title_en": "Memes, Jokes & Chaos",
+        "title_uk": "Меми, жарти та хаос",
+        "exact": {"meme", "joke", "wtf", "bruh", "lol", "мем", "меми", "хаос", "крінж"},
+        "prefixes": (
+            "memes", "funny", "cringe", "chaos", "drama", "roast", "based", "hilarious",
+            "troll", "banter", "unhinged",
+            "мемн", "жарт", "прикол", "драм", "смішн", "рофл", "трол",
+            "шутк", "смешн", "кринж",
+        ),
+    },
+    {
+        "id": "money_shopping",
+        "title_en": "Money, Crypto & Shopping",
+        "title_uk": "Гроші, покупки та крипто",
+        "exact": {"btc", "eth", "usd", "eur", "buy", "pay", "цін", "банк"},
+        "prefixes": (
+            "money", "price", "bought", "crypto", "bitcoin", "stock", "invest",
+            "bank", "card", "shop", "order", "delivery", "discount", "budget",
+            "грош", "ціна", "купи", "крипт", "біткоїн", "картк", "замов",
+            "доставк", "знижк", "покупк", "витрат", "долар", "гривн",
+            "деньг", "купил", "доставк",
+        ),
+    },
+    {
+        "id": "plans_weekend",
+        "title_en": "Plans, Hangouts & Weekend",
+        "title_uk": "Плани та зустрічі",
+        "exact": {"plan", "meet", "pub", "план"},
+        "prefixes": (
+            "weekend", "friday", "saturday", "sunday", "party", "hangout", "plans",
+            "tonight", "birthday", "gathering", "invite", "drinks",
+            "вихідн", "п'ятниц", "субот", "неділ", "тусовк", "вечірк", "зустріч",
+            "збира", "народж", "компані", "гулят",
+            "выходн", "пятниц", "воскресен", "встреч", "гулят",
+        ),
+    },
+]
 
 MONTH_NAMES = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"]
 WEEKDAY_NAMES = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"]
@@ -103,6 +231,8 @@ def compute_year_analytics(db: Database, chat_id: int, year: int | None = None) 
             "members": [],
             "kicked_members": kicked_members,
             "awards_preview": _build_awards_preview([], kicked_members),
+            "discussed_themes": [],
+            "theme_sources": {"text": 0, "voice": 0, "video": 0, "total": 0},
             "notable_messages": [],
         }
 
@@ -241,7 +371,7 @@ def compute_year_analytics(db: Database, chat_id: int, year: int | None = None) 
                 ms["emoji_count"] += len(emojis)
                 member_emojis[uid].update(emojis)
 
-            cleaned = URL_RE.sub("", text)
+            cleaned = _MEDIA_TAG_RE.sub(" ", URL_RE.sub("", text))
             for token in WORD_RE.findall(cleaned.lower()):
                 if token not in STOPWORDS and not token.isdigit():
                     member_words[uid][token] += 1
@@ -283,6 +413,9 @@ def compute_year_analytics(db: Database, chat_id: int, year: int | None = None) 
     # Pre-computed fun award leaders (with Gold/Silver/Bronze podiums) for dashboard cards & LLM grounding
     awards_preview = _build_awards_preview(members_list, kicked_members)
 
+    # Most discussed themes across text, voice transcripts, and video/video-note transcripts
+    discussed_themes, theme_sources = _extract_discussed_themes(messages)
+
     # Sample iconic & representative messages across the year
     notable_messages = _sample_notable_messages(messages, reply_counts_by_msg, max_total=45)
 
@@ -317,6 +450,8 @@ def compute_year_analytics(db: Database, chat_id: int, year: int | None = None) 
         "members": members_list,
         "kicked_members": kicked_members,
         "awards_preview": awards_preview,
+        "discussed_themes": discussed_themes,
+        "theme_sources": theme_sources,
         "notable_messages": notable_messages,
     }
 
@@ -598,6 +733,22 @@ def format_analytics_for_llm(analytics: dict[str, Any]) -> str:
                 f"- 🕯️ **{km['display_name']}**: kicked {km['kicked_count']}x{by_str}{dates_str}"
             )
 
+    # Most discussed themes (text + voice transcripts + video/video-note transcripts)
+    themes = analytics.get("discussed_themes") or []
+    if themes:
+        src = analytics.get("theme_sources") or {}
+        lines.append(
+            f"\n## Most Discussed Themes (Text: {src.get('text', 0)}, "
+            f"Voice: {src.get('voice', 0)}, Video: {src.get('video', 0)})"
+        )
+        for th in themes[:6]:
+            kw_str = ", ".join(th.get("top_keywords", [])[:3])
+            lines.append(
+                f"- **{th['title_en']}** ({th['title_uk']}): {th['total_mentions']} mentions "
+                f"(text={th['text_mentions']}, voice={th['voice_mentions']}, video={th['video_mentions']})"
+                + (f" — keywords: {kw_str}" if kw_str else "")
+            )
+
     # Member breakdown (top 20 to keep token budget tight on 12GB GPU)
     lines.append("\n## Member Profiles (Top 20)")
     for idx, m in enumerate(analytics["members"][:20], start=1):
@@ -623,3 +774,136 @@ def format_analytics_for_llm(analytics: dict[str, Any]) -> str:
             )
 
     return "\n".join(lines)
+
+
+def _classify_theme_modality(msg_type: str) -> str:
+    if msg_type == "voice":
+        return "voice"
+    if msg_type in ("video", "video_note"):
+        return "video"
+    return "text"
+
+
+def _token_matches_theme(token: str, theme_def: dict[str, Any]) -> bool:
+    if token in theme_def["exact"]:
+        return True
+    return any(token.startswith(pref) for pref in theme_def["prefixes"])
+
+
+def _extract_discussed_themes(
+    messages: list[dict[str, Any]],
+    max_themes: int = 8,
+) -> tuple[list[dict[str, Any]], dict[str, int]]:
+    """Extract most discussed themes across text, voice transcripts, and video/video-note transcripts."""
+    sources = {"text": 0, "voice": 0, "video": 0, "total": 0}
+
+    bucket_counts: dict[str, dict[str, int]] = {
+        td["id"]: {"text": 0, "voice": 0, "video": 0} for td in THEME_DEFINITIONS
+    }
+    bucket_keywords: dict[str, Counter[str]] = {td["id"]: Counter() for td in THEME_DEFINITIONS}
+
+    emergent_counts: dict[str, dict[str, int]] = defaultdict(lambda: {"text": 0, "voice": 0, "video": 0})
+    emergent_forms: dict[str, Counter[str]] = defaultdict(Counter)
+
+    for m in messages:
+        raw_text = (m.get("text") or "").strip()
+        if not raw_text:
+            continue
+
+        cleaned = _MEDIA_TAG_RE.sub(" ", URL_RE.sub(" ", raw_text)).strip()
+        if not cleaned:
+            continue
+
+        modality = _classify_theme_modality(m.get("message_type") or "text")
+        sources[modality] += 1
+        sources["total"] += 1
+
+        raw_tokens = WORD_RE.findall(cleaned)
+        lower_tokens = [tok.lower() for tok in raw_tokens if not tok.isdigit()]
+        if not lower_tokens:
+            continue
+
+        matched_tokens: set[str] = set()
+        for td in THEME_DEFINITIONS:
+            hits = [tok for tok in lower_tokens if _token_matches_theme(tok, td)]
+            if hits:
+                bucket_counts[td["id"]][modality] += 1
+                bucket_keywords[td["id"]].update(hits)
+                matched_tokens.update(hits)
+
+        # Track emergent chat-specific keywords (deduplicated per message)
+        seen_emergent: set[str] = set()
+        for orig_tok in raw_tokens:
+            tok = orig_tok.lower()
+            if (
+                len(tok) < 4
+                or tok.isdigit()
+                or tok in STOPWORDS
+                or tok in matched_tokens
+                or tok in seen_emergent
+            ):
+                continue
+            seen_emergent.add(tok)
+            emergent_counts[tok][modality] += 1
+            emergent_forms[tok][orig_tok] += 1
+
+    themes: list[dict[str, Any]] = []
+    for td in THEME_DEFINITIONS:
+        c = bucket_counts[td["id"]]
+        total = c["text"] + c["voice"] + c["video"]
+        if total <= 0:
+            continue
+        themes.append(
+            {
+                "id": td["id"],
+                "title_en": td["title_en"],
+                "title_uk": td["title_uk"],
+                "total_mentions": total,
+                "text_mentions": c["text"],
+                "voice_mentions": c["voice"],
+                "video_mentions": c["video"],
+                "top_keywords": [w for w, _ in bucket_keywords[td["id"]].most_common(3)],
+                "emergent": False,
+            }
+        )
+
+    themes.sort(key=lambda x: x["total_mentions"], reverse=True)
+
+    # Supplement with emergent chat-specific topics if fewer than 6 semantic themes matched
+    if len(themes) < 6 and emergent_counts:
+        min_hits = 2 if sources["total"] >= 10 else 1
+        emergent_ranked = sorted(
+            emergent_counts.items(),
+            key=lambda kv: kv[1]["text"] + kv[1]["voice"] + kv[1]["video"],
+            reverse=True,
+        )
+        for tok, c in emergent_ranked:
+            if len(themes) >= 6:
+                break
+            total = c["text"] + c["voice"] + c["video"]
+            if total < min_hits:
+                continue
+            label = emergent_forms[tok].most_common(1)[0][0].capitalize()
+            themes.append(
+                {
+                    "id": f"topic_{tok}",
+                    "title_en": label,
+                    "title_uk": label,
+                    "total_mentions": total,
+                    "text_mentions": c["text"],
+                    "voice_mentions": c["voice"],
+                    "video_mentions": c["video"],
+                    "top_keywords": [tok],
+                    "emergent": True,
+                }
+            )
+
+    themes.sort(key=lambda x: x["total_mentions"], reverse=True)
+    themes = themes[:max_themes]
+
+    total_mentions_sum = sum(t["total_mentions"] for t in themes) or 1
+    for th in themes:
+        th["share_pct"] = round((th["total_mentions"] / total_mentions_sum) * 100, 1)
+
+    return themes, sources
+

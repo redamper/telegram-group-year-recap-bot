@@ -172,7 +172,7 @@ def test_folder_import_transcribes_voice_and_video_notes_bound_to_sender(tmp_pat
     analytics = compute_year_analytics(db, 777001, year=2026)
     assert resolve_infographic_locale(analytics, "auto") == "uk"
     cards = generate_infographics(analytics, tmp_path, language="Ukrainian")
-    assert len(cards) == 4
+    assert len(cards) == 5
     assert all(c["locale"] == "uk" for c in cards)
     assert cards[0]["title"] == "Рік у цифрах"
     for c in cards:

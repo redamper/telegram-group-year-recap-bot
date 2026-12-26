@@ -37,13 +37,13 @@ def test_generate_infographics_creates_valid_pngs(tmp_path):
     analytics = compute_year_analytics(db, demo["chat_id"], year=2026)
 
     cards = generate_infographics(analytics, tmp_path)
-    assert len(cards) == 4
+    assert len(cards) == 5
 
-    expected_ids = ["overview", "activity", "leaderboard", "awards"]
+    expected_ids = ["overview", "activity", "leaderboard", "awards", "themes"]
     assert [c["id"] for c in cards] == expected_ids
 
     paths = resolve_infographic_paths(tmp_path, demo["chat_id"], 2026, expected_ids)
-    assert len(paths) == 4
+    assert len(paths) == 5
 
     for p in paths:
         assert p.is_file()
@@ -68,11 +68,11 @@ def test_infographics_api_review_and_send_package(tmp_path):
         assert r.status_code == 200
         assert r.json()["images"] == []
 
-        # Generate 4 PNG cards
+        # Generate 5 PNG cards
         r = client.post(f"/api/chats/{chat_id}/infographics", json={"year": 2026})
         assert r.status_code == 200
         images = r.json()["images"]
-        assert len(images) == 4
+        assert len(images) == 5
 
         # Verify each image URL serves a real PNG
         for img in images:
@@ -192,7 +192,7 @@ def test_end_to_end_remade_prompt_skills_nicknames_podiums_and_infographics(tmp_
     for lang, expected_locale in (("English", "en"), ("Ukrainian", "uk")):
         out_dir = tmp_path / expected_locale
         cards = generate_infographics(analytics, out_dir, language=lang)
-        assert len(cards) == 4
+        assert len(cards) == 5
         assert all(c["locale"] == expected_locale for c in cards)
         for c in cards:
             fp = out_dir / "infographics" / f"{chat_id}_2026" / c["filename"]
@@ -200,4 +200,64 @@ def test_end_to_end_remade_prompt_skills_nicknames_podiums_and_infographics(tmp_
             with Image.open(fp) as im:
                 assert im.size == (1080, 1350)
                 assert im.getpixel((4, 4)) == PAPER_DARK
+
+
+def test_discussed_themes_combines_text_voice_and_video(tmp_path):
+    """Themes extractor and 05_themes.png aggregate text, voice transcripts, and video/video_note transcripts."""
+    from datetime import datetime, timezone
+
+    from app.analytics import format_analytics_for_llm
+
+    db = Database(tmp_path / "themes.db")
+    chat_id = -100777222
+    db.upsert_chat(chat_id, "Київський Чат")
+
+    samples = [
+        ("text", "Хто йде на каву і піцу після роботи?"),
+        ("voice", "[Voice] Я вже біля кав'ярні, замовляю каву та бургер"),
+        ("video_note", "[Video Note] Дивіться яку смачну піцу принесли в кафе"),
+        ("video", "[Video] Поїздка потягом до Львова і готель у Карпатах"),
+        ("voice", "[Voice] Деплой на сервер пройшов без багів, реліз готовий"),
+    ]
+    for idx, (mtype, text) in enumerate(samples, start=1):
+        db.save_message(
+            chat_id=chat_id,
+            message_id=idx,
+            user_id="u1",
+            user_display_name="Данило",
+            username=None,
+            text=text,
+            message_type=mtype,
+            sent_at=datetime(2026, 5, idx, 14, 0, tzinfo=timezone.utc),
+            chat_title="Київський Чат",
+        )
+
+    analytics = compute_year_analytics(db, chat_id, year=2026)
+    assert analytics["theme_sources"] == {"text": 1, "voice": 2, "video": 2, "total": 5}
+
+    food = next(th for th in analytics["discussed_themes"] if th["id"] == "food_coffee")
+    assert food["total_mentions"] == 3
+    assert food["text_mentions"] == 1
+    assert food["voice_mentions"] == 1
+    assert food["video_mentions"] == 1
+
+    travel = next(th for th in analytics["discussed_themes"] if th["id"] == "travel_places")
+    assert travel["video_mentions"] == 1
+
+    work = next(th for th in analytics["discussed_themes"] if th["id"] == "work_tech")
+    assert work["voice_mentions"] == 1
+
+    llm_summary = format_analytics_for_llm(analytics)
+    assert "Most Discussed Themes" in llm_summary
+    assert "Food, Coffee & Drinks" in llm_summary
+
+    cards = generate_infographics(analytics, tmp_path, language="Ukrainian")
+    themes_card = next(c for c in cards if c["id"] == "themes")
+    assert themes_card["filename"] == "05_themes.png"
+    assert themes_card["title"] == "Найобговорюваніші теми"
+    fp = tmp_path / "infographics" / f"{chat_id}_2026" / "05_themes.png"
+    assert fp.is_file()
+    with Image.open(fp) as im:
+        assert im.size == (1080, 1350)
+
 
