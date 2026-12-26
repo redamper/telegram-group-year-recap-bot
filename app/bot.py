@@ -282,6 +282,24 @@ class TelegramBotManager:
         target_username = user.username
         text = (msg.text or msg.caption or "").strip()
 
+        left_member = getattr(msg, "left_chat_member", None)
+        if left_member is not None:
+            if left_member.id != user.id:
+                kicked_name = left_member.full_name or left_member.username or str(left_member.id)
+                self.db.save_chat_event(
+                    chat_id=chat.id,
+                    message_id=msg.message_id,
+                    event_type="kicked",
+                    target_name=kicked_name,
+                    target_user_id=str(left_member.id),
+                    actor_name=target_display_name,
+                    actor_user_id=target_user_id,
+                    sent_at=sent_at,
+                    chat_title=chat.title or f"Group {chat.id}",
+                    chat_type=str(chat.type),
+                )
+            return
+
         if user.is_bot:
             downloader_bots = self.db.get_downloader_bots()
             if not (

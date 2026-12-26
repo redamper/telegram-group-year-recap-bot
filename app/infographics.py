@@ -29,6 +29,10 @@ PRIMARY_LIGHT = (129, 140, 248)
 ACCENT = (6, 182, 212)
 ACCENT_LIGHT = (34, 211, 238)
 AMBER = (245, 158, 11)
+GOLD = (250, 204, 21)
+SILVER = (203, 213, 225)
+BRONZE = (217, 130, 62)
+MEDAL_COLORS = (GOLD, SILVER, BRONZE)
 EMERALD = (16, 185, 129)
 ROSE = (244, 63, 94)
 VIOLET = (168, 85, 247)
@@ -39,6 +43,8 @@ STRINGS: dict[str, dict[str, Any]] = {
         "period": "Jan 1 - Dec 31, {year}",
         "footer": "Telegram Group Year Recap  |  Local AI Analytics",
         "months": ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"],
+        "medals": ["GOLD", "SILVER", "BRONZE"],
+        "medal_short": ["1st", "2nd", "3rd"],
         # Card 1
         "c1_tag": "YEAR IN NUMBERS",
         "c1_title": "The Big Picture",
@@ -76,24 +82,25 @@ STRINGS: dict[str, dict[str, Any]] = {
         "tag_burst": "Burst: {n}",
         # Card 4
         "c4_tag": "HALL OF FAME",
-        "c4_title": "Funny Category Awards",
+        "c4_title": "Gold, Silver & Bronze Awards",
         "no_awards": "Not enough data yet for category awards.",
         "awards": {
-            "main_character": ("MVP", "Main Character", "{val} messages", AMBER),
-            "night_owl": ("3 AM", "3 AM Menace", "{val} late-night msgs (00:00-05:00)", VIOLET),
-            "ghost_lurker": ("GHOST", "Ghost of the Year", "only {val} messages all year", TEXT_MUTED),
-            "podcast_host": ("VOICE", "Podcast Host", "{val} voice & video notes", ACCENT),
-            "meme_lord": ("MEMES", "Meme & Sticker Lord", "{val} stickers, GIFs & photos", EMERALD),
-            "drama_instigator": ("DRAMA", "Reply Magnet / Drama", "{val} replies triggered", ROSE),
-            "caps_enthusiast": ("CAPS!", "CAPS LOCK Enthusiast", "{val} ALL-CAPS shouts", AMBER),
-            "link_dumper": ("LINKS", "Link Dumper", "{val} links dropped", PRIMARY_LIGHT),
-            "monologue_king": ("BURST", "Monologue Champion", "{val} messages in a row", ACCENT_LIGHT),
+            "main_character": ("MVP", "Main Character", "{val} msgs", AMBER),
+            "night_owl": ("3 AM", "3 AM Menace", "{val} at 3AM", VIOLET),
+            "ghost_lurker": ("GHOST", "Ghost of the Year", "{val} msgs", TEXT_MUTED),
+            "podcast_host": ("VOICE", "Podcast Host", "{val} voice", ACCENT),
+            "meme_lord": ("MEMES", "Meme & Sticker Lord", "{val} memes", EMERALD),
+            "drama_instigator": ("DRAMA", "Reply Magnet / Drama", "{val} replies", ROSE),
+            "caps_enthusiast": ("CAPS!", "CAPS LOCK Enthusiast", "{val} CAPS", AMBER),
+            "link_dumper": ("LINKS", "Link Dumper", "{val} links", PRIMARY_LIGHT),
+            "monologue_king": ("BURST", "Monologue Champion", "{val} in a row", ACCENT_LIGHT),
+            "gone_not_forgotten": ("KICKED", "Gone, but not forgotten", "{val}x kicked", ROSE),
         },
         "meta_titles": {
             "overview": ("Year in Numbers", "Totals, streak, busiest day & peak hour"),
             "activity": ("Activity Pulse", "Monthly (Jan-Dec) & hourly activity charts"),
-            "leaderboard": ("Top Contributors", "Member leaderboard with message share & habits"),
-            "awards": ("Funny Category Awards", "Hall of Fame award winners & exact stats"),
+            "leaderboard": ("Top Contributors", "Gold, Silver & Bronze podium + full leaderboard"),
+            "awards": ("Funny Category Awards", "Gold, Silver & Bronze winners across categories"),
         },
     },
     "uk": {
@@ -101,6 +108,8 @@ STRINGS: dict[str, dict[str, Any]] = {
         "period": "1 січ - 31 гру {year}",
         "footer": "Підсумки року Telegram-чату  |  Локальна AI-аналітика",
         "months": ["Січ", "Лют", "Бер", "Кві", "Тра", "Чер", "Лип", "Сер", "Вер", "Жов", "Лис", "Гру"],
+        "medals": ["ЗОЛОТО", "СРІБЛО", "БРОНЗА"],
+        "medal_short": ["1-е", "2-е", "3-є"],
         # Card 1
         "c1_tag": "РІК У ЦИФРАХ",
         "c1_title": "Загальна картина",
@@ -138,24 +147,25 @@ STRINGS: dict[str, dict[str, Any]] = {
         "tag_burst": "Серія: {n}",
         # Card 4
         "c4_tag": "ЗАЛА СЛАВИ",
-        "c4_title": "Номінації року",
+        "c4_title": "Золото, Срібло та Бронза",
         "no_awards": "Ще недостатньо даних для номінацій.",
         "awards": {
-            "main_character": ("MVP", "Головний герой", "{val} повідомлень", AMBER),
-            "night_owl": ("3 AM", "Нічна сова (3 AM)", "{val} нічних повід. (00:00-05:00)", VIOLET),
-            "ghost_lurker": ("ПРИВИД", "Привид року", "лише {val} повід. за весь рік", TEXT_MUTED),
-            "podcast_host": ("ГОЛОС", "Подкастер року", "{val} голосових і кружечків", ACCENT),
-            "meme_lord": ("МЕМИ", "Повелитель мемів", "{val} стікерів, GIF та фото", EMERALD),
-            "drama_instigator": ("ДРАМА", "Драматург чату", "{val} відповідей викликав(ла)", ROSE),
-            "caps_enthusiast": ("CAPS!", "Фанат CAPS LOCK", "{val} криків КАПСОМ", AMBER),
-            "link_dumper": ("ЛІНКИ", "Скидач посилань", "{val} посилань у чат", PRIMARY_LIGHT),
-            "monologue_king": ("СЕРІЯ", "Чемпіон монологів", "{val} повідомлень підряд", ACCENT_LIGHT),
+            "main_character": ("MVP", "Головний герой", "{val} повід.", AMBER),
+            "night_owl": ("3 AM", "Нічна сова (3 AM)", "{val} вночі", VIOLET),
+            "ghost_lurker": ("ПРИВИД", "Привид року", "{val} повід.", TEXT_MUTED),
+            "podcast_host": ("ГОЛОС", "Подкастер року", "{val} голос.", ACCENT),
+            "meme_lord": ("МЕМИ", "Повелитель мемів", "{val} мемів", EMERALD),
+            "drama_instigator": ("ДРАМА", "Драматург чату", "{val} відп.", ROSE),
+            "caps_enthusiast": ("CAPS!", "Фанат CAPS LOCK", "{val} КАПС", AMBER),
+            "link_dumper": ("ЛІНКИ", "Скидач посилань", "{val} лінків", PRIMARY_LIGHT),
+            "monologue_king": ("СЕРІЯ", "Чемпіон монологів", "{val} підряд", ACCENT_LIGHT),
+            "gone_not_forgotten": ("КІК", "Пішли, але не забуті", "{val}x кік", ROSE),
         },
         "meta_titles": {
             "overview": ("Рік у цифрах", "Загальна статистика, серія та пікові моменти"),
             "activity": ("Пульс активності", "Графіки активності по місяцях і годинах"),
-            "leaderboard": ("Топ учасників", "Лідерборд чату з часткою повідомлень і звичками"),
-            "awards": ("Номінації року", "Переможці кумедних категорій і точні цифри"),
+            "leaderboard": ("Топ учасників", "Подіум Золото, Срібло, Бронза та лідерборд"),
+            "awards": ("Номінації року", "Золото, Срібло та Бронза в кожній категорії"),
         },
     },
 }
@@ -504,7 +514,7 @@ def _render_activity_card(analytics: dict[str, Any], out_path: Path, t: dict[str
     img.save(out_path, format="PNG", optimize=True)
 
 
-# ---- Card 3: Top Contributors Leaderboard ----
+# ---- Card 3: Top Contributors Leaderboard (Gold / Silver / Bronze Podium) ----
 
 def _render_leaderboard_card(analytics: dict[str, Any], out_path: Path, t: dict[str, Any]) -> None:
     img = _make_canvas(VIOLET)
@@ -523,28 +533,111 @@ def _render_leaderboard_card(analytics: dict[str, Any], out_path: Path, t: dict[
     members = analytics["members"][:8]
     max_msgs = max((m["message_count"] for m in members), default=1) or 1
 
-    f_rank = _load_font(28, bold=True)
-    f_name = _load_font(28, bold=True)
-    f_stat = _load_font(22, bold=True)
-    f_meta = _load_font(20, bold=False)
-
-    rank_colors = [AMBER, (203, 213, 225), (217, 119, 6)]
-    row_h = 104
-    gap = 14
+    f_rank = _load_font(24, bold=True)
+    f_medal = _load_font(20, bold=True)
+    f_podium_name = _load_font(28, bold=True)
+    f_podium_cnt = _load_font(34, bold=True)
+    f_name = _load_font(26, bold=True)
+    f_stat = _load_font(21, bold=True)
+    f_meta = _load_font(19, bold=False)
 
     if not members:
         draw.text((64, y + 40), t["no_msgs"], fill=TEXT_MUTED, font=f_name)
     else:
-        for idx, m in enumerate(members):
-            ry0 = y + idx * (row_h + gap)
+        # Top 3 Gold / Silver / Bronze Podium
+        podium_members = members[:3]
+        podium_bottom = y + 318
+        podium_gap = 20
+        slot_w = (CARD_WIDTH - 128 - podium_gap * 2) // 3
+
+        # Display order: Silver (#2) left, Gold (#1) center (tallest), Bronze (#3) right
+        if len(podium_members) == 3:
+            podium_layout = [
+                (1, 0, y + 38),   # Silver (#2) in col 0
+                (0, 1, y + 0),    # Gold (#1) in col 1 (tallest)
+                (2, 2, y + 66),   # Bronze (#3) in col 2
+            ]
+        elif len(podium_members) == 2:
+            podium_layout = [
+                (0, 0, y + 0),    # Gold (#1)
+                (1, 1, y + 38),   # Silver (#2)
+            ]
+        else:
+            podium_layout = [
+                (0, 1, y + 0),    # Gold (#1) centered
+            ]
+
+        for rank_idx, col_idx, top_y in podium_layout:
+            m = podium_members[rank_idx]
+            medal_color = MEDAL_COLORS[rank_idx]
+            medal_label = f"{t['medals'][rank_idx]} #{rank_idx + 1}"
+
+            px0 = 64 + col_idx * (slot_w + podium_gap)
+            px1 = px0 + slot_w
+            py0 = top_y
+            py1 = podium_bottom
+
+            draw.rounded_rectangle((px0, py0, px1, py1), radius=22, fill=CARD_BG, outline=medal_color, width=3)
+            # Top accent bar
+            draw.rounded_rectangle((px0 + 20, py0 + 16, px1 - 20, py0 + 24), radius=4, fill=medal_color)
+
+            # Medal pill
+            mw = int(_text_width(draw, medal_label, f_medal)) + 28
+            mx0 = px0 + (slot_w - mw) // 2
+            draw.rounded_rectangle((mx0, py0 + 36, mx0 + mw, py0 + 68), radius=14, fill=medal_color)
+            draw.text((mx0 + 14, py0 + 41), medal_label, fill=(11, 15, 25), font=f_medal)
+
+            # Member name
+            p_name = _fit_text(draw, m["display_name"], f_podium_name, slot_w - 32)
+            nw = _text_width(draw, p_name, f_podium_name)
+            draw.text((px0 + (slot_w - nw) / 2, py0 + 84), p_name, fill=TEXT_WHITE, font=f_podium_name)
+
+            # Message count
+            cnt_txt = f"{m['message_count']:,}"
+            cw = _text_width(draw, cnt_txt, f_podium_cnt)
+            draw.text((px0 + (slot_w - cw) / 2, py0 + 128), cnt_txt, fill=medal_color, font=f_podium_cnt)
+
+            # Share & words
+            words_fmt = f"{m['word_count']:,}"
+            sub_txt = _fit_text(
+                draw,
+                f"{m['share_pct']}%  |  {t['words_short'].format(n=words_fmt)}",
+                f_meta,
+                slot_w - 28,
+            )
+            sw = _text_width(draw, sub_txt, f_meta)
+            draw.text((px0 + (slot_w - sw) / 2, py0 + 178), sub_txt, fill=TEXT_MUTED, font=f_meta)
+
+            # Top habit pill (if room)
+            if py1 - (py0 + 214) >= 34:
+                habit_tags = []
+                if m.get("night_owl_count", 0) > 0:
+                    habit_tags.append(t["tag_3am"].format(n=m["night_owl_count"]))
+                if m.get("podcast_total", 0) > 0:
+                    habit_tags.append(t["tag_voice"].format(n=m["podcast_total"]))
+                if m.get("meme_total", 0) > 0:
+                    habit_tags.append(t["tag_memes"].format(n=m["meme_total"]))
+                if habit_tags:
+                    htxt = _fit_text(draw, " | ".join(habit_tags[:2]), f_meta, slot_w - 28)
+                    hw = _text_width(draw, htxt, f_meta)
+                    draw.text((px0 + (slot_w - hw) / 2, py0 + 212), htxt, fill=ACCENT_LIGHT, font=f_meta)
+
+        # Remaining members (#4 - #8)
+        rest = members[3:]
+        row_h = 104
+        gap = 14
+        list_y = podium_bottom + 24
+
+        for offset, m in enumerate(rest):
+            idx = offset + 3
+            ry0 = list_y + offset * (row_h + gap)
             ry1 = ry0 + row_h
             draw.rounded_rectangle((64, ry0, CARD_WIDTH - 64, ry1), radius=18, fill=CARD_BG, outline=BORDER, width=2)
 
-            r_col = rank_colors[idx] if idx < 3 else PRIMARY
-            draw.rounded_rectangle((84, ry0 + 22, 144, ry0 + 82), radius=14, fill=r_col)
+            draw.rounded_rectangle((84, ry0 + 22, 144, ry0 + 82), radius=14, fill=PRIMARY)
             r_txt = f"#{idx + 1}"
             rw = _text_width(draw, r_txt, f_rank)
-            draw.text((84 + (60 - rw) / 2, ry0 + 34), r_txt, fill=(11, 15, 25) if idx < 3 else TEXT_WHITE, font=f_rank)
+            draw.text((84 + (60 - rw) / 2, ry0 + 36), r_txt, fill=TEXT_WHITE, font=f_rank)
 
             name_str = _fit_text(draw, m["display_name"], f_name, 440)
             draw.text((168, ry0 + 16), name_str, fill=TEXT_WHITE, font=f_name)
@@ -559,7 +652,7 @@ def _render_leaderboard_card(analytics: dict[str, Any], out_path: Path, t: dict[
             bar_y1 = ry0 + 72
             draw.rounded_rectangle((bar_x0, bar_y0, bar_x1, bar_y1), radius=7, fill=CARD_BG_ALT)
             fill_w = max(int((bar_x1 - bar_x0) * (m["message_count"] / max_msgs)), 18)
-            draw.rounded_rectangle((bar_x0, bar_y0, bar_x0 + fill_w, bar_y1), radius=7, fill=r_col if idx < 3 else PRIMARY)
+            draw.rounded_rectangle((bar_x0, bar_y0, bar_x0 + fill_w, bar_y1), radius=7, fill=PRIMARY)
 
             tags = [t["words_short"].format(n=f"{m['word_count']:,}")]
             if m.get("night_owl_count", 0) > 0:
@@ -578,7 +671,19 @@ def _render_leaderboard_card(analytics: dict[str, Any], out_path: Path, t: dict[
     img.save(out_path, format="PNG", optimize=True)
 
 
-# ---- Card 4: Funny Category Awards ----
+# ---- Card 4: Funny Category Awards (Gold / Silver / Bronze per Category) ----
+
+def _select_awards_for_card(raw_awards: list[dict[str, Any]], max_tiles: int = 8) -> list[dict[str, Any]]:
+    """Select up to `max_tiles` awards, ensuring `gone_not_forgotten` is included when present."""
+    if len(raw_awards) <= max_tiles:
+        return raw_awards
+    selected = list(raw_awards[:max_tiles])
+    if not any(a["id"] == "gone_not_forgotten" for a in selected):
+        gone = next((a for a in raw_awards if a["id"] == "gone_not_forgotten"), None)
+        if gone is not None:
+            selected[-1] = gone
+    return selected
+
 
 def _render_awards_card(analytics: dict[str, Any], out_path: Path, t: dict[str, Any]) -> None:
     img = _make_canvas(AMBER)
@@ -594,15 +699,18 @@ def _render_awards_card(analytics: dict[str, Any], out_path: Path, t: dict[str, 
         accent=AMBER,
     )
 
-    awards = analytics.get("awards_preview", [])[:8]
-    f_badge = _load_font(19, bold=True)
-    f_title = _load_font(23, bold=True)
-    f_winner = _load_font(34, bold=True)
-    f_detail = _load_font(21, bold=False)
+    awards = _select_awards_for_card(analytics.get("awards_preview", []), max_tiles=8)
+    f_badge = _load_font(17, bold=True)
+    f_title = _load_font(22, bold=True)
+    f_medal = _load_font(16, bold=True)
+    f_winner = _load_font(24, bold=True)
+    f_runner = _load_font(21, bold=False)
+    f_val = _load_font(19, bold=True)
+    f_val_sub = _load_font(18, bold=False)
 
     col_w = (CARD_WIDTH - 128 - 24) // 2
-    tile_h = 212
-    gap_y = 22
+    tile_h = 222
+    gap_y = 18
 
     if not awards:
         draw.text((64, y + 40), t["no_awards"], fill=TEXT_MUTED, font=f_winner)
@@ -618,41 +726,65 @@ def _render_awards_card(analytics: dict[str, Any], out_path: Path, t: dict[str, 
             loc_award = t["awards"].get(award["id"])
             if loc_award:
                 badge_label, loc_title, detail_tpl, badge_color = loc_award
-                loc_detail = detail_tpl.format(val=award["value"])
             else:
-                badge_label, loc_title, loc_detail, badge_color = (
+                badge_label, loc_title, detail_tpl, badge_color = (
                     "AWARD",
                     award["title"],
-                    award["detail"],
+                    "{val}",
                     PRIMARY_LIGHT,
                 )
 
             draw.rounded_rectangle((x0, y0, x1, y1), radius=22, fill=CARD_BG, outline=BORDER, width=2)
 
-            bw = int(_text_width(draw, badge_label, f_badge)) + 28
-            draw.rounded_rectangle((x0 + 24, y0 + 22, x0 + 24 + bw, y0 + 54), radius=14, fill=badge_color)
-            draw.text((x0 + 38, y0 + 27), badge_label, fill=(11, 15, 25), font=f_badge)
+            # Header row inside tile: category badge + title
+            bw = int(_text_width(draw, badge_label, f_badge)) + 22
+            draw.rounded_rectangle((x0 + 20, y0 + 18, x0 + 20 + bw, y0 + 46), radius=12, fill=badge_color)
+            draw.text((x0 + 31, y0 + 22), badge_label, fill=(11, 15, 25), font=f_badge)
 
+            title_x = x0 + 20 + bw + 12
             draw.text(
-                (x0 + 24, y0 + 68),
-                _fit_text(draw, loc_title, f_title, col_w - 48),
-                fill=TEXT_MUTED,
+                (title_x, y0 + 20),
+                _fit_text(draw, loc_title, f_title, x1 - 20 - title_x),
+                fill=TEXT_WHITE,
                 font=f_title,
             )
 
-            draw.text(
-                (x0 + 24, y0 + 106),
-                _fit_text(draw, award["winner"], f_winner, col_w - 48),
-                fill=TEXT_WHITE,
-                font=f_winner,
-            )
+            draw.line([(x0 + 20, y0 + 58), (x1 - 20, y0 + 58)], fill=BORDER, width=1)
 
-            draw.text(
-                (x0 + 24, y0 + 160),
-                _fit_text(draw, loc_detail, f_detail, col_w - 48),
-                fill=badge_color,
-                font=f_detail,
-            )
+            # Build podium rows (Gold / Silver / Bronze)
+            podium = award.get("podium") or [
+                {"place": 1, "medal": "gold", "name": award["winner"], "value": award["value"]}
+            ]
+
+            row_ys = (y0 + 70, y0 + 122, y0 + 168)
+            for p_idx, entry in enumerate(podium[:3]):
+                ry = row_ys[p_idx]
+                m_color = MEDAL_COLORS[p_idx]
+                m_txt = t["medals"][p_idx]
+
+                # Highlight Gold row subtly
+                if p_idx == 0:
+                    draw.rounded_rectangle((x0 + 16, ry - 4, x1 - 16, ry + 38), radius=12, fill=CARD_BG_ALT)
+
+                pill_w = int(_text_width(draw, m_txt, f_medal)) + 18
+                draw.rounded_rectangle((x0 + 22, ry + 4, x0 + 22 + pill_w, ry + 30), radius=10, fill=m_color)
+                draw.text((x0 + 31, ry + 7), m_txt, fill=(11, 15, 25), font=f_medal)
+
+                val_str = detail_tpl.format(val=entry["value"])
+                v_font = f_val if p_idx == 0 else f_val_sub
+                vw = int(_text_width(draw, val_str, v_font))
+                val_x = x1 - 22 - vw
+                draw.text((val_x, ry + (7 if p_idx == 0 else 8)), val_str, fill=m_color if p_idx == 0 else TEXT_MUTED, font=v_font)
+
+                name_x = x0 + 22 + pill_w + 12
+                name_max_w = max(val_x - name_x - 10, 40)
+                n_font = f_winner if p_idx == 0 else f_runner
+                draw.text(
+                    (name_x, ry + (3 if p_idx == 0 else 5)),
+                    _fit_text(draw, entry["name"], n_font, name_max_w),
+                    fill=TEXT_WHITE if p_idx == 0 else (203, 213, 225),
+                    font=n_font,
+                )
 
     _draw_footer(draw, 4, 4, t)
     img.save(out_path, format="PNG", optimize=True)

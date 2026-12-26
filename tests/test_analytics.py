@@ -109,3 +109,119 @@ def test_jan_first_filtering_and_member_metrics(tmp_path):
     assert "Test Crew" in digest
     assert "Alice" in digest
     assert "HAPPY NEW YEAR EVERYONE" in digest
+
+
+def test_kicked_members_nicknames_and_podiums(tmp_path):
+    import json
+    from app.importer import import_telegram_export
+
+    db = Database(tmp_path / "kicked.db")
+    export = {
+        "name": "Свої Люди",
+        "type": "private_supergroup",
+        "id": 888001,
+        "messages": [
+            {
+                "id": 1,
+                "type": "message",
+                "date_unixtime": "1770000000",
+                "from": "Діма Мавросаус",
+                "from_id": "u_dima",
+                "text": "Всім привіт у новому році!",
+            },
+            {
+                "id": 2,
+                "type": "message",
+                "date_unixtime": "1770000010",
+                "from": "Діма Мавросаус",
+                "from_id": "u_dima",
+                "text": "Як справи народ?",
+            },
+            {
+                "id": 3,
+                "type": "message",
+                "date_unixtime": "1770000020",
+                "from": "Данило",
+                "from_id": "u_danya",
+                "text": "Норм, тримаємось",
+            },
+            {
+                "id": 4,
+                "type": "message",
+                "date_unixtime": "1770000030",
+                "from": "Андрій",
+                "from_id": "u_andriy",
+                "text": "Погнали в катку",
+            },
+            # Kicked event: admin kicks Андрій twice and Данило once
+            {
+                "id": 5,
+                "type": "service",
+                "date_unixtime": "1770100000",
+                "actor": "Діма Мавросаус",
+                "actor_id": "u_dima",
+                "action": "remove_members",
+                "members": ["Андрій"],
+            },
+            {
+                "id": 6,
+                "type": "service",
+                "date_unixtime": "1770200000",
+                "actor": "Діма Мавросаус",
+                "actor_id": "u_dima",
+                "action": "remove_members",
+                "members": ["Андрій"],
+            },
+            {
+                "id": 7,
+                "type": "service",
+                "date_unixtime": "1770300000",
+                "actor": "Діма Мавросаус",
+                "actor_id": "u_dima",
+                "action": "remove_members",
+                "members": ["Данило"],
+            },
+            # Self-leave (actor == member) should NOT count as kicked
+            {
+                "id": 8,
+                "type": "service",
+                "date_unixtime": "1770400000",
+                "actor": "Олег",
+                "actor_id": "u_oleg",
+                "action": "remove_members",
+                "members": ["Олег"],
+            },
+        ],
+    }
+
+    res = import_telegram_export(db, json.dumps(export).encode("utf-8"), year_filter=2026)
+    assert res["chats"][0]["kicked_events_imported"] == 3
+
+    analytics = compute_year_analytics(db, 888001, year=2026)
+    names = [m["display_name"] for m in analytics["members"]]
+    assert "Дімон" in names
+    assert "Даня" in names
+    assert "Агуша" in names
+    assert "Діма Мавросаус" not in names
+
+    # Check Gold / Silver / Bronze podium on Main Character
+    mvp = next(a for a in analytics["awards_preview"] if a["id"] == "main_character")
+    assert len(mvp["podium"]) == 3
+    assert [p["medal"] for p in mvp["podium"]] == ["gold", "silver", "bronze"]
+    assert mvp["podium"][0]["name"] == "Дімон"
+
+    # Check Gone, but not forgotten award & kicked_members
+    assert len(analytics["kicked_members"]) == 2
+    assert analytics["kicked_members"][0]["display_name"] == "Агуша"
+    assert analytics["kicked_members"][0]["kicked_count"] == 2
+    assert analytics["kicked_members"][0]["kicked_by"] == ["Дімон"]
+
+    gone = next(a for a in analytics["awards_preview"] if a["id"] == "gone_not_forgotten")
+    assert gone["winner"] == "Агуша"
+    assert len(gone["podium"]) == 2
+
+    digest = format_analytics_for_llm(analytics)
+    assert "Пішли, але не забуті" in digest
+    assert "Агуша" in digest
+    assert "Дімон" in digest
+    assert "🥇" in digest and "🥈" in digest and "🥉" in digest

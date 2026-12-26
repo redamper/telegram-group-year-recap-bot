@@ -152,11 +152,46 @@ def import_telegram_export(
         chat_type = str(chat_obj.get("type") or "supergroup")
 
         records: list[dict[str, Any]] = []
+        events: list[dict[str, Any]] = []
         chat_attributed = 0
         chat_transcribed = 0
 
         for msg in chat_obj.get("messages", []):
-            if not isinstance(msg, dict) or msg.get("type") != "message":
+            if not isinstance(msg, dict):
+                continue
+
+            if msg.get("type") == "service":
+                if msg.get("action") == "remove_members":
+                    parsed_ts = _parse_export_timestamp(msg)
+                    if parsed_ts:
+                        sent_iso, sent_ts = parsed_ts
+                        if year_filter is None or int(sent_iso[:4]) == year_filter:
+                            actor_name = str(msg.get("actor") or "").strip()
+                            actor_id = str(msg.get("actor_id") or "") or None
+                            raw_members = msg.get("members") or []
+                            if isinstance(raw_members, list):
+                                for target in raw_members:
+                                    target_name = str(target or "").strip()
+                                    if not target_name:
+                                        continue
+                                    # Only record as kicked when removed by someone else
+                                    if actor_name and target_name.lower() == actor_name.lower():
+                                        continue
+                                    events.append(
+                                        {
+                                            "message_id": int(msg.get("id", 0)),
+                                            "event_type": "kicked",
+                                            "target_name": target_name,
+                                            "target_user_id": None,
+                                            "actor_name": actor_name or None,
+                                            "actor_user_id": actor_id,
+                                            "sent_at": sent_iso,
+                                            "sent_timestamp": sent_ts,
+                                        }
+                                    )
+                continue
+
+            if msg.get("type") != "message":
                 continue
 
             parsed_ts = _parse_export_timestamp(msg)
@@ -229,6 +264,7 @@ def import_telegram_export(
             )
 
         count = db.bulk_insert_messages(chat_id, chat_title, chat_type, records)
+        kicked_count = db.bulk_insert_chat_events(chat_id, chat_title, chat_type, events)
         total_imported += count
         total_attributed += chat_attributed
         total_transcribed += chat_transcribed
@@ -237,6 +273,7 @@ def import_telegram_export(
                 "chat_id": chat_id,
                 "title": chat_title,
                 "messages_imported": count,
+                "kicked_events_imported": kicked_count,
                 "downloader_bot_attributed": chat_attributed,
                 "transcribed_count": chat_transcribed,
             }

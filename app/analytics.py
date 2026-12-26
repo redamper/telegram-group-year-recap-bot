@@ -8,6 +8,7 @@ from datetime import date, datetime, timedelta, timezone
 from typing import Any
 
 from app.database import Database
+from app.prompts import resolve_member_nickname
 
 URL_RE = re.compile(r"https?://\S+|www\.\S+|t\.me/\S+", re.IGNORECASE)
 WORD_RE = re.compile(r"[a-zA-Zа-яА-ЯёЁіїєґІЇЄҐ0-9']{3,}")
@@ -62,6 +63,8 @@ def compute_year_analytics(db: Database, chat_id: int, year: int | None = None) 
     chat = db.get_chat(chat_id)
     chat_title = chat["title"] if chat else f"Group {chat_id}"
     messages = db.get_messages_for_year(chat_id, year)
+    kicked_events = db.get_chat_events_for_year(chat_id, year, event_type="kicked")
+    kicked_members = _aggregate_kicked_members(kicked_events)
 
     monthly_counts = [0] * 12
     hourly_counts = [0] * 24
@@ -98,7 +101,8 @@ def compute_year_analytics(db: Database, chat_id: int, year: int | None = None) 
                 {"day": WEEKDAY_NAMES[d], "count": 0} for d in range(7)
             ],
             "members": [],
-            "awards_preview": [],
+            "kicked_members": kicked_members,
+            "awards_preview": _build_awards_preview([], kicked_members),
             "notable_messages": [],
         }
 
@@ -125,6 +129,7 @@ def compute_year_analytics(db: Database, chat_id: int, year: int | None = None) 
         dt = _parse_iso(m["sent_at"])
         text = (m.get("text") or "").strip()
         msg_type = m.get("message_type") or "text"
+        resolved_name = resolve_member_nickname(m["user_display_name"]) or m["user_display_name"]
 
         monthly_counts[dt.month - 1] += 1
         hourly_counts[dt.hour] += 1
@@ -134,7 +139,7 @@ def compute_year_analytics(db: Database, chat_id: int, year: int | None = None) 
         if uid not in member_stats:
             member_stats[uid] = {
                 "user_id": uid,
-                "display_name": m["user_display_name"],
+                "display_name": resolved_name,
                 "username": m.get("username"),
                 "message_count": 0,
                 "word_count": 0,
@@ -160,7 +165,7 @@ def compute_year_analytics(db: Database, chat_id: int, year: int | None = None) 
             }
 
         ms = member_stats[uid]
-        ms["display_name"] = m["user_display_name"]
+        ms["display_name"] = resolved_name
         if m.get("username"):
             ms["username"] = m["username"]
         ms["message_count"] += 1
@@ -275,8 +280,8 @@ def compute_year_analytics(db: Database, chat_id: int, year: int | None = None) 
     busiest_hour_idx = max(range(24), key=lambda h: hourly_counts[h])
     peak_month_idx = max(range(12), key=lambda i: monthly_counts[i])
 
-    # Pre-computed fun award leaders for dashboard cards & LLM grounding
-    awards_preview = _build_awards_preview(members_list)
+    # Pre-computed fun award leaders (with Gold/Silver/Bronze podiums) for dashboard cards & LLM grounding
+    awards_preview = _build_awards_preview(members_list, kicked_members)
 
     # Sample iconic & representative messages across the year
     notable_messages = _sample_notable_messages(messages, reply_counts_by_msg, max_total=45)
@@ -310,15 +315,45 @@ def compute_year_analytics(db: Database, chat_id: int, year: int | None = None) 
             {"day": WEEKDAY_NAMES[d], "count": weekday_counts[d]} for d in range(7)
         ],
         "members": members_list,
+        "kicked_members": kicked_members,
         "awards_preview": awards_preview,
         "notable_messages": notable_messages,
     }
 
 
-def _build_awards_preview(members: list[dict[str, Any]]) -> list[dict[str, Any]]:
-    if not members:
-        return []
+def _aggregate_kicked_members(kicked_events: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    kicked_map: dict[str, dict[str, Any]] = {}
+    for ev in kicked_events:
+        name = resolve_member_nickname(ev.get("target_name")) or str(ev.get("target_name") or "Unknown")
+        key = name.lower()
+        if key not in kicked_map:
+            kicked_map[key] = {
+                "display_name": name,
+                "kicked_count": 0,
+                "kicked_by": [],
+                "dates": [],
+            }
+        entry = kicked_map[key]
+        entry["kicked_count"] += 1
+        actor = resolve_member_nickname(ev.get("actor_name"))
+        if actor and actor not in entry["kicked_by"]:
+            entry["kicked_by"].append(actor)
+        sent_at = str(ev.get("sent_at") or "")
+        if sent_at:
+            entry["dates"].append(sent_at[:10])
+    return sorted(
+        kicked_map.values(),
+        key=lambda x: (-x["kicked_count"], x["dates"][0] if x["dates"] else "", x["display_name"]),
+    )
 
+
+_MEDALS = ("gold", "silver", "bronze")
+
+
+def _build_awards_preview(
+    members: list[dict[str, Any]],
+    kicked_members: list[dict[str, Any]] | None = None,
+) -> list[dict[str, Any]]:
     awards: list[dict[str, Any]] = []
 
     def add_top(
@@ -330,11 +365,23 @@ def _build_awards_preview(members: list[dict[str, Any]]) -> list[dict[str, Any]]
         *,
         reverse: bool = True,
         min_val: int = 1,
+        detail_prefix: str = "",
     ) -> None:
         candidates = [m for m in members if m.get(key, 0) >= min_val]
         if not candidates:
             return
-        winner = sorted(candidates, key=lambda x: x.get(key, 0), reverse=reverse)[0]
+        ranked = sorted(candidates, key=lambda x: x.get(key, 0), reverse=reverse)[:3]
+        winner = ranked[0]
+        podium = [
+            {
+                "place": idx + 1,
+                "medal": _MEDALS[idx],
+                "name": m["display_name"],
+                "value": m[key],
+                "detail": f"{detail_prefix}{m[key]} {unit}",
+            }
+            for idx, m in enumerate(ranked)
+        ]
         awards.append(
             {
                 "id": award_id,
@@ -342,30 +389,67 @@ def _build_awards_preview(members: list[dict[str, Any]]) -> list[dict[str, Any]]
                 "title": title,
                 "winner": winner["display_name"],
                 "value": winner[key],
-                "detail": f"{winner[key]} {unit}",
+                "detail": f"{detail_prefix}{winner[key]} {unit}",
+                "podium": podium,
             }
         )
 
-    add_top("main_character", "🏆", "Main Character", "message_count", "messages")
-    add_top("night_owl", "🦉", "3 AM Menace", "night_owl_count", "late-night msgs (00:00–05:00)")
-    if len(members) >= 2:
-        lurker = sorted(members, key=lambda x: x["message_count"])[0]
+    if members:
+        add_top("main_character", "🏆", "Main Character", "message_count", "messages")
+        add_top("night_owl", "🦉", "3 AM Menace", "night_owl_count", "late-night msgs (00:00–05:00)")
+        if len(members) >= 2:
+            ranked_lurkers = sorted(members, key=lambda x: x["message_count"])[:3]
+            lurker = ranked_lurkers[0]
+            awards.append(
+                {
+                    "id": "ghost_lurker",
+                    "emoji": "👻",
+                    "title": "Ghost of the Year",
+                    "winner": lurker["display_name"],
+                    "value": lurker["message_count"],
+                    "detail": f"only {lurker['message_count']} messages all year",
+                    "podium": [
+                        {
+                            "place": idx + 1,
+                            "medal": _MEDALS[idx],
+                            "name": m["display_name"],
+                            "value": m["message_count"],
+                            "detail": f"only {m['message_count']} messages all year",
+                        }
+                        for idx, m in enumerate(ranked_lurkers)
+                    ],
+                }
+            )
+        add_top("podcast_host", "🎙️", "Podcast Host", "podcast_total", "voice & video notes")
+        add_top("meme_lord", "😂", "Meme & Sticker Lord", "meme_total", "stickers, GIFs & photos")
+        add_top("drama_instigator", "🔥", "Reply Magnet / Drama", "replies_received", "replies triggered")
+        add_top("caps_enthusiast", "📢", "CAPS LOCK Enthusiast", "caps_count", "ALL-CAPS shouts")
+        add_top("link_dumper", "🔗", "Link Dumper", "link_count", "links dropped")
+        add_top("monologue_king", "💬", "Monologue Champion", "longest_burst", "messages in a row")
+
+    if kicked_members:
+        ranked_kicked = kicked_members[:3]
+        top_k = ranked_kicked[0]
         awards.append(
             {
-                "id": "ghost_lurker",
-                "emoji": "👻",
-                "title": "Ghost of the Year",
-                "winner": lurker["display_name"],
-                "value": lurker["message_count"],
-                "detail": f"only {lurker['message_count']} messages all year",
+                "id": "gone_not_forgotten",
+                "emoji": "🕯️",
+                "title": "Gone, but not forgotten",
+                "winner": top_k["display_name"],
+                "value": top_k["kicked_count"],
+                "detail": f"kicked {top_k['kicked_count']}x this year",
+                "podium": [
+                    {
+                        "place": idx + 1,
+                        "medal": _MEDALS[idx],
+                        "name": km["display_name"],
+                        "value": km["kicked_count"],
+                        "detail": f"kicked {km['kicked_count']}x this year",
+                    }
+                    for idx, km in enumerate(ranked_kicked)
+                ],
             }
         )
-    add_top("podcast_host", "🎙️", "Podcast Host", "podcast_total", "voice & video notes")
-    add_top("meme_lord", "😂", "Meme & Sticker Lord", "meme_total", "stickers, GIFs & photos")
-    add_top("drama_instigator", "🔥", "Reply Magnet / Drama", "replies_received", "replies triggered")
-    add_top("caps_enthusiast", "📢", "CAPS LOCK Enthusiast", "caps_count", "ALL-CAPS shouts")
-    add_top("link_dumper", "🔗", "Link Dumper", "link_count", "links dropped")
-    add_top("monologue_king", "💬", "Monologue Champion", "longest_burst", "messages in a row")
 
     return awards
 
@@ -422,7 +506,7 @@ def _sample_notable_messages(
             {
                 "date": m["sent_at"][:10],
                 "time": m["sent_at"][11:16],
-                "author": m["user_display_name"],
+                "author": resolve_member_nickname(m["user_display_name"]) or m["user_display_name"],
                 "text": m["text"].strip()[:280],
                 "reason": reason,
             }
@@ -488,11 +572,31 @@ def format_analytics_for_llm(analytics: dict[str, Any]) -> str:
     )
     lines.append(f"- Monthly breakdown: {month_str}")
 
-    # Award leaders
+    # Award leaders (Gold / Silver / Bronze)
     if analytics["awards_preview"]:
-        lines.append("\n## Computed Stat Leaders (Exact Numbers)")
+        lines.append("\n## Computed Stat Leaders (Gold / Silver / Bronze)")
+        medal_icons = ("🥇", "🥈", "🥉")
         for a in analytics["awards_preview"]:
-            lines.append(f"- {a['emoji']} {a['title']}: **{a['winner']}** ({a['detail']})")
+            podium = a.get("podium") or []
+            if len(podium) > 1:
+                podium_parts = [
+                    f"{medal_icons[i]} **{p['name']}** ({p['detail'] if i == 0 else p['value']})"
+                    for i, p in enumerate(podium[:3])
+                ]
+                lines.append(f"- {a['emoji']} {a['title']}: " + " | ".join(podium_parts))
+            else:
+                lines.append(f"- {a['emoji']} {a['title']}: 🥇 **{a['winner']}** ({a['detail']})")
+
+    # Kicked members ("Gone, but not forgotten" / "Пішли, але не забуті")
+    kicked = analytics.get("kicked_members") or []
+    if kicked:
+        lines.append("\n## Gone, but not forgotten / Пішли, але не забуті (Kicked Members This Year)")
+        for km in kicked:
+            by_str = f" by {', '.join(km['kicked_by'])}" if km.get("kicked_by") else ""
+            dates_str = f" on {', '.join(km['dates'])}" if km.get("dates") else ""
+            lines.append(
+                f"- 🕯️ **{km['display_name']}**: kicked {km['kicked_count']}x{by_str}{dates_str}"
+            )
 
     # Member breakdown (top 20 to keep token budget tight on 12GB GPU)
     lines.append("\n## Member Profiles (Top 20)")

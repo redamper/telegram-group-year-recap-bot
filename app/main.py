@@ -54,6 +54,7 @@ class CategoryItem(BaseModel):
     id: str
     emoji: str = "✨"
     title: str
+    title_uk: str = ""
     description: str = ""
     enabled: bool = True
 

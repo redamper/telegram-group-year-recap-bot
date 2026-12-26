@@ -109,6 +109,23 @@ class Database:
 
                 CREATE INDEX IF NOT EXISTS idx_recaps_chat_year
                     ON recaps(chat_id, year, created_at DESC);
+
+                CREATE TABLE IF NOT EXISTS chat_events (
+                    chat_id INTEGER NOT NULL,
+                    message_id INTEGER NOT NULL,
+                    event_type TEXT NOT NULL,
+                    target_name TEXT NOT NULL,
+                    target_user_id TEXT,
+                    actor_name TEXT,
+                    actor_user_id TEXT,
+                    sent_at TEXT NOT NULL,
+                    sent_timestamp INTEGER NOT NULL,
+                    PRIMARY KEY (chat_id, message_id, event_type, target_name),
+                    FOREIGN KEY (chat_id) REFERENCES chats(chat_id) ON DELETE CASCADE
+                );
+
+                CREATE INDEX IF NOT EXISTS idx_chat_events_chat_time
+                    ON chat_events(chat_id, sent_timestamp);
                 """
             )
 
@@ -544,6 +561,153 @@ class Database:
                 (chat_id,),
             ).fetchall()
             return [int(r["yr"]) for r in rows if r["yr"] is not None]
+
+    # ---- Chat Events (Kicked / Removed Members) ----
+
+    def save_chat_event(
+        self,
+        *,
+        chat_id: int,
+        message_id: int,
+        event_type: str,
+        target_name: str,
+        sent_at: datetime,
+        target_user_id: str | None = None,
+        actor_name: str | None = None,
+        actor_user_id: str | None = None,
+        chat_title: str | None = None,
+        chat_type: str = "supergroup",
+    ) -> None:
+        if sent_at.tzinfo is None:
+            sent_at = sent_at.replace(tzinfo=timezone.utc)
+        sent_iso = sent_at.astimezone(timezone.utc).isoformat()
+        sent_ts = int(sent_at.timestamp())
+        now = utc_now_iso()
+
+        with self.connect() as conn:
+            conn.execute(
+                """
+                INSERT INTO chats (chat_id, title, chat_type, created_at, updated_at)
+                VALUES (?, ?, ?, ?, ?)
+                ON CONFLICT(chat_id) DO UPDATE SET
+                    title = CASE WHEN ? IS NOT NULL AND ? != '' THEN ? ELSE chats.title END,
+                    updated_at = excluded.updated_at
+                """,
+                (
+                    chat_id,
+                    chat_title or f"Group {chat_id}",
+                    chat_type,
+                    now,
+                    now,
+                    chat_title,
+                    chat_title,
+                    chat_title,
+                ),
+            )
+            conn.execute(
+                """
+                INSERT OR REPLACE INTO chat_events (
+                    chat_id, message_id, event_type, target_name, target_user_id,
+                    actor_name, actor_user_id, sent_at, sent_timestamp
+                )
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+                """,
+                (
+                    chat_id,
+                    int(message_id),
+                    event_type,
+                    target_name,
+                    target_user_id,
+                    actor_name,
+                    actor_user_id,
+                    sent_iso,
+                    sent_ts,
+                ),
+            )
+
+    def bulk_insert_chat_events(
+        self,
+        chat_id: int,
+        chat_title: str,
+        chat_type: str,
+        events: list[dict[str, Any]],
+    ) -> int:
+        if not events:
+            return 0
+        now = utc_now_iso()
+        rows = [
+            (
+                chat_id,
+                int(ev["message_id"]),
+                ev["event_type"],
+                ev["target_name"],
+                ev.get("target_user_id"),
+                ev.get("actor_name"),
+                ev.get("actor_user_id"),
+                ev["sent_at"],
+                int(ev["sent_timestamp"]),
+            )
+            for ev in events
+        ]
+        with self.connect() as conn:
+            conn.execute(
+                """
+                INSERT INTO chats (chat_id, title, chat_type, created_at, updated_at)
+                VALUES (?, ?, ?, ?, ?)
+                ON CONFLICT(chat_id) DO UPDATE SET
+                    title = excluded.title,
+                    chat_type = excluded.chat_type,
+                    updated_at = excluded.updated_at
+                """,
+                (chat_id, chat_title, chat_type, now, now),
+            )
+            conn.executemany(
+                """
+                INSERT OR REPLACE INTO chat_events (
+                    chat_id, message_id, event_type, target_name, target_user_id,
+                    actor_name, actor_user_id, sent_at, sent_timestamp
+                )
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+                """,
+                rows,
+            )
+        return len(rows)
+
+    def get_chat_events_for_year(
+        self,
+        chat_id: int,
+        year: int,
+        event_type: str | None = None,
+    ) -> list[dict[str, Any]]:
+        start_ts = int(datetime(year, 1, 1, 0, 0, 0, tzinfo=timezone.utc).timestamp())
+        end_ts = int(datetime(year + 1, 1, 1, 0, 0, 0, tzinfo=timezone.utc).timestamp())
+        with self.connect() as conn:
+            if event_type:
+                rows = conn.execute(
+                    """
+                    SELECT *
+                    FROM chat_events
+                    WHERE chat_id = ?
+                      AND event_type = ?
+                      AND sent_timestamp >= ?
+                      AND sent_timestamp < ?
+                    ORDER BY sent_timestamp ASC, message_id ASC
+                    """,
+                    (chat_id, event_type, start_ts, end_ts),
+                ).fetchall()
+            else:
+                rows = conn.execute(
+                    """
+                    SELECT *
+                    FROM chat_events
+                    WHERE chat_id = ?
+                      AND sent_timestamp >= ?
+                      AND sent_timestamp < ?
+                    ORDER BY sent_timestamp ASC, message_id ASC
+                    """,
+                    (chat_id, start_ts, end_ts),
+                ).fetchall()
+            return [dict(r) for r in rows]
 
     # ---- Recaps ----
 

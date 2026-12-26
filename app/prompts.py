@@ -5,6 +5,25 @@ from __future__ import annotations
 from copy import deepcopy
 from typing import Any
 
+MEMBER_NICKNAMES: dict[str, str] = {
+    "Діма Мавросаус": "Дімон",
+    "Данило": "Даня",
+    "Андрій": "Агуша",
+}
+
+_NICKNAME_LOOKUP: dict[str, str] = {
+    k.strip().lower(): v for k, v in MEMBER_NICKNAMES.items()
+}
+
+
+def resolve_member_nickname(display_name: str | None) -> str:
+    """Map configured Telegram display names to their group nicknames."""
+    raw = str(display_name or "").strip()
+    if not raw:
+        return raw
+    return _NICKNAME_LOOKUP.get(raw.lower(), raw)
+
+
 DEFAULT_CATEGORIES: list[dict[str, Any]] = [
     {
         "id": "main_character",
@@ -70,6 +89,14 @@ DEFAULT_CATEGORIES: list[dict[str, Any]] = [
         "enabled": True,
     },
     {
+        "id": "gone_not_forgotten",
+        "emoji": "🕯️",
+        "title": "Gone, but not forgotten",
+        "title_uk": "Пішли, але не забуті",
+        "description": "In loving (and hilarious) memory of everyone who got kicked or removed from the group chat this year (Ukrainian: «Пішли, але не забуті»).",
+        "enabled": True,
+    },
+    {
         "id": "out_of_context",
         "emoji": "🤡",
         "title": "Out-of-Context Quote of the Year",
@@ -100,9 +127,13 @@ Rules you MUST follow:
 1. Ground every award, number, and quote strictly in the provided analytics and message samples. NEVER invent fake members, fake statistics, or fabricated quotes.
 2. Be genuinely funny, playful, and observant—roast gently like a close friend, never mean-spirited or offensive.
 3. Highlight specific numbers (e.g., message counts, 3 AM messages, sticker counts, longest burst) to make every award feel earned and undeniable.
-4. Keep formatting crisp and readable for both web and Telegram: use clear section headings, bold names, bullet points, and tasteful emojis.
-5. If a category has no qualifying data (e.g., nobody sent voice notes), make a quick joke about it or skip it gracefully rather than making up fake data.
-6. End with a memorable closing toast to the group for the upcoming year.
+4. Always use these member nicknames when referring to them:
+   - Call **Діма Мавросаус** — **Дімон**
+   - Call **Данило** — **Даня**
+   - Call **Андрій** — **Агуша**
+5. Keep formatting crisp and readable for both web and Telegram: use clear section headings, bold names, bullet points, and tasteful emojis.
+6. If a category has no qualifying data (e.g., nobody sent voice notes or nobody was kicked), make a quick joke about it or skip it gracefully rather than making up fake data.
+7. End with a memorable closing toast to the group for the upcoming year.
 """
 
 PROMPT_PRESETS: dict[str, dict[str, str]] = {
@@ -121,9 +152,10 @@ Turn the provided yearly Telegram group statistics and real message quotes into 
 Rules:
 1. Only use real members, exact statistics, and real quotes from the provided data—never hallucinate.
 2. Mercilessly tease people for their actual habits: 3 AM rambling, 10-message bursts, zero-context links, voice note essays, lurking in silence, and CAPS LOCK screaming.
-3. Give every award a hilarious fake trophy title and a punchy one-liner roast.
-4. Keep formatting punchy with emojis, bold names, and short paragraphs so it reads great in Telegram.
-5. Finish with a backhanded compliment and a toast to another chaotic year.
+3. Always use these member nicknames: call **Діма Мавросаус** — **Дімон**, **Данило** — **Даня**, and **Андрій** — **Агуша**.
+4. Give every award a hilarious fake trophy title and a punchy one-liner roast.
+5. Keep formatting punchy with emojis, bold names, and short paragraphs so it reads great in Telegram.
+6. Finish with a backhanded compliment and a toast to another chaotic year.
 """,
     },
     "wholesome": {
@@ -136,9 +168,10 @@ Using the provided yearly statistics, member highlights, and real message quotes
 Rules:
 1. Base all facts, numbers, and quotes strictly on the provided data.
 2. Frame every member's quirks affectionately—turn late-night chats, meme drops, and long debates into endearing memories.
-3. Highlight the group's busiest moments, favorite inside jokes, and what made this year special.
-4. Use clean Markdown with warm emojis and clear sections.
-5. Close with an uplifting wish for the new year ahead.
+3. Always use these member nicknames: call **Діма Мавросаус** — **Дімон**, **Данило** — **Даня**, and **Андрій** — **Агуша**.
+4. Highlight the group's busiest moments, favorite inside jokes, and what made this year special.
+5. Use clean Markdown with warm emojis and clear sections.
+6. Close with an uplifting wish for the new year ahead.
 """,
     },
     "corporate": {
@@ -151,9 +184,10 @@ Treat the group's chaotic messages, stickers, 3 AM rants, and lurkers with compl
 Rules:
 1. Cite exact real metrics and real quotes from the provided analytics as "audited FY figures" and "exhibit transcripts".
 2. Never invent numbers or members.
-3. Present each award category as an "Executive Recognition" or "Audit Finding".
-4. Include a "Forward-Looking Guidance" section for next year's predictions.
-5. Keep it structured, crisp, and formatted cleanly in Markdown.
+3. Always use these member nicknames: call **Діма Мавросаус** — **Дімон**, **Данило** — **Даня**, and **Андрій** — **Агуша**.
+4. Present each award category as an "Executive Recognition" or "Audit Finding".
+5. Include a "Forward-Looking Guidance" section for next year's predictions.
+6. Keep it structured, crisp, and formatted cleanly in Markdown.
 """,
     },
 }
@@ -173,7 +207,10 @@ def build_effective_system_prompt(
 
     sections = [base_prompt.strip()]
 
-    if language and language.lower() != "auto":
+    lang_l = (language or "auto").strip().lower()
+    is_uk = lang_l in ("uk", "ukrainian", "українська", "ua")
+
+    if language and lang_l != "auto":
         sections.append(
             f"\n## Output Language\nWrite the ENTIRE recap in **{language}**."
         )
@@ -191,8 +228,13 @@ def build_effective_system_prompt(
         for idx, cat in enumerate(enabled, start=1):
             emoji = cat.get("emoji", "✨").strip()
             title = cat.get("title", "Award").strip()
+            title_uk = str(cat.get("title_uk") or "").strip()
             desc = cat.get("description", "").strip()
-            cat_lines.append(f"{idx}. {emoji} **{title}** — {desc}")
+            if is_uk and title_uk:
+                display_title = f"{title_uk} ({title})"
+            else:
+                display_title = title
+            cat_lines.append(f"{idx}. {emoji} **{display_title}** — {desc}")
         sections.append("\n".join(cat_lines))
 
     return "\n\n".join(sections)
