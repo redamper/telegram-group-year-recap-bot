@@ -8,8 +8,27 @@ from PIL import Image
 from app.analytics import compute_year_analytics
 from app.database import Database
 from app.importer import generate_demo_group
-from app.infographics import generate_infographics, resolve_infographic_paths
+from app.infographics import (
+    FONTS_DIR,
+    PAPER_DARK,
+    generate_infographics,
+    resolve_infographic_paths,
+)
 from app.main import create_app
+
+
+def test_bundled_ofl_fonts_exist():
+    expected_files = [
+        FONTS_DIR / "unbounded" / "Unbounded.ttf",
+        FONTS_DIR / "unbounded" / "OFL.txt",
+        FONTS_DIR / "ibm-plex-sans" / "IBMPlexSans.ttf",
+        FONTS_DIR / "ibm-plex-sans" / "OFL.txt",
+        FONTS_DIR / "ibm-plex-mono" / "IBMPlexMono-Regular.ttf",
+        FONTS_DIR / "ibm-plex-mono" / "IBMPlexMono-SemiBold.ttf",
+        FONTS_DIR / "ibm-plex-mono" / "OFL.txt",
+    ]
+    for fp in expected_files:
+        assert fp.is_file(), f"Missing bundled font asset: {fp}"
 
 
 def test_generate_infographics_creates_valid_pngs(tmp_path):
@@ -32,6 +51,9 @@ def test_generate_infographics_creates_valid_pngs(tmp_path):
         with Image.open(p) as im:
             assert im.format == "PNG"
             assert im.size == (1080, 1350)
+            # Matte editorial ground in all four corners (no neon glow blobs)
+            for corner in ((4, 4), (1075, 4), (4, 1345), (1075, 1345)):
+                assert im.getpixel(corner) == PAPER_DARK
 
 
 def test_infographics_api_review_and_send_package(tmp_path):
