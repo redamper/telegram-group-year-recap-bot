@@ -323,23 +323,36 @@ async function loadAnalytics() {
     true
   );
 
-  // Awards preview
+  // Awards preview (Gold / Silver / Bronze podiums)
   const awardsGrid = document.getElementById("awardsGrid");
   if (!data.awards_preview.length) {
     awardsGrid.innerHTML = `<p class="muted">No messages in ${state.selectedYear} yet.</p>`;
   } else {
+    const medalIcons = ["🥇", "🥈", "🥉"];
     awardsGrid.innerHTML = data.awards_preview
-      .map(
-        (a) => `
+      .map((a) => {
+        const podium = Array.isArray(a.podium) ? a.podium.slice(0, 3) : [];
+        const runnersHtml =
+          podium.length > 1
+            ? `<div class="muted" style="font-size:0.8rem;margin-top:4px;">${podium
+                .slice(1)
+                .map(
+                  (p, i) =>
+                    `${medalIcons[i + 1]} ${escapeHtml(p.name)} (${escapeHtml(String(p.value))})`
+                )
+                .join(" · ")}</div>`
+            : "";
+        return `
         <div class="award-tile">
           <div class="award-emoji">${escapeHtml(a.emoji)}</div>
           <div>
             <div class="award-title">${escapeHtml(a.title)}</div>
-            <div class="award-winner">${escapeHtml(a.winner)}</div>
+            <div class="award-winner">${podium.length > 1 ? "🥇 " : ""}${escapeHtml(a.winner)}</div>
             <div class="award-detail">${escapeHtml(a.detail)}</div>
+            ${runnersHtml}
           </div>
-        </div>`
-      )
+        </div>`;
+      })
       .join("");
   }
 

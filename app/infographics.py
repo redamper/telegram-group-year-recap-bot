@@ -18,6 +18,8 @@ from typing import Any
 
 from PIL import Image, ImageDraw, ImageFont
 
+from app.prompts import resolve_member_nickname
+
 CARD_WIDTH = 1080
 CARD_HEIGHT = 1350
 MARGIN_X = 72
@@ -684,7 +686,8 @@ def _render_leaderboard_card(analytics: dict[str, Any], out_path: Path, t: dict[
 
         spot_x = MARGIN_X + 146
         name_max_w = (CARD_WIDTH - MARGIN_X - 30 - int(sw) - 24) - spot_x
-        draw.text((spot_x, sp_y0 + 30), _fit_text(draw, lead["display_name"], f_spot_name, max(name_max_w, 180)), fill=INK_PRIMARY, font=f_spot_name)
+        lead_name = resolve_member_nickname(lead["display_name"]) or lead["display_name"]
+        draw.text((spot_x, sp_y0 + 30), _fit_text(draw, lead_name, f_spot_name, max(name_max_w, 180)), fill=INK_PRIMARY, font=f_spot_name)
 
         bar_x0 = spot_x
         bar_x1 = CARD_WIDTH - MARGIN_X - 30
@@ -720,7 +723,8 @@ def _render_leaderboard_card(analytics: dict[str, Any], out_path: Path, t: dict[
 
             name_x = MARGIN_X + 78
             name_avail = (CARD_WIDTH - MARGIN_X - int(pct_w) - int(cnt_w) - 44) - name_x
-            draw.text((name_x, ry + 16), _fit_text(draw, m["display_name"], f_name, max(name_avail, 160)), fill=INK_PRIMARY, font=f_name)
+            member_name = resolve_member_nickname(m["display_name"]) or m["display_name"]
+            draw.text((name_x, ry + 16), _fit_text(draw, member_name, f_name, max(name_avail, 160)), fill=INK_PRIMARY, font=f_name)
 
             b_x0 = name_x
             b_x1 = CARD_WIDTH - MARGIN_X
@@ -825,7 +829,8 @@ def _render_awards_card(analytics: dict[str, Any], out_path: Path, t: dict[str, 
                 name_max = max(int(val_x - name_x - 16), 80)
                 n_font = f_gold_name if p_idx == 0 else f_runner_name
                 n_color = INK_PRIMARY if p_idx == 0 else INK_MUTED
-                draw.text((name_x, ry), _fit_text(draw, entry["name"], n_font, name_max), fill=n_color, font=n_font)
+                entry_name = resolve_member_nickname(entry["name"]) or entry["name"]
+                draw.text((name_x, ry), _fit_text(draw, entry_name, n_font, name_max), fill=n_color, font=n_font)
 
         # Render paired 2-column hairline-ruled editorial honors
         for idx, award in enumerate(paired):

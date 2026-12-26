@@ -17,10 +17,12 @@ Instead of generic dark-navy gradients, neon glows, and repetitive pill-badge gr
 | Primary Ink (`INK_PRIMARY`) | `#F5F1E8` | `(245, 241, 232)` | Headlines, hero metrics, winner names (16.7:1 on ground) |
 | Secondary Ink (`INK_MUTED`) | `#A8A196` | `(168, 161, 150)` | Subtitles, axis labels, habit summaries (7.2:1 on ground) |
 | Quiet Ink (`INK_DIM`) | `#736D64` | `(115, 109, 100)` | Subtle grid annotations, secondary metadata |
-| Primary Accent (`VERMILION`) | `#E85D3F` | `(232, 93, 63)` | Single decisive highlight: peak month, #1 rank, featured honor |
-| Secondary Accent (`OCHRE`) | `#E4B252` | `(228, 178, 82)` | Peak hour, top-3 podium bars, key figures |
+| Primary Accent (`VERMILION`) | `#E85D3F` | `(232, 93, 63)` | Single decisive highlight: peak month, folio year, lead honor label |
+| Gold (`GOLD` / `OCHRE`) | `#E4B252` | `(228, 178, 82)` | 1st place / Gold podiums, peak hour highlight |
+| Silver (`SILVER`) | `#C6C0B7` | `(198, 192, 183)` | 2nd place / Silver podiums |
+| Bronze (`BRONZE`) | `#C48358` | `(196, 131, 88)` | 3rd place / Bronze podiums |
 | Night Data Series (`SAGE`) | `#6F9E95` | `(111, 158, 149)` | Night-owl band (00:00–05:00) on hourly rhythm chart |
-| Standard Data Bar (`STONE_BAR`) | `#4D4740` | `(77, 71, 64)` | Baseline bars so highlighted peaks read immediately |
+| Standard Data Bar (`STONE_BAR`) | `#544E46` | `(84, 78, 70)` | Baseline bars so highlighted peaks read immediately |
 
 ### Typography (Self-Hosted OFL, Full Latin + Cyrillic / Ukrainian)
 

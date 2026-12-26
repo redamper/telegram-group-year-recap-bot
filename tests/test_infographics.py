@@ -105,3 +105,99 @@ def test_infographics_api_review_and_send_package(tmp_path):
             kwargs = mocked_send.await_args.kwargs
             assert len(kwargs["image_paths"]) == 2
             assert all(p.is_file() for p in kwargs["image_paths"])
+
+
+def test_end_to_end_remade_prompt_skills_nicknames_podiums_and_infographics(tmp_path):
+    """Verify remade system prompt, nicknames, kicked members, podiums, skills, and editorial PNGs work together."""
+    from pathlib import Path
+
+    from app.analytics import format_analytics_for_llm
+    from app.prompts import (
+        DEFAULT_SYSTEM_PROMPT,
+        build_effective_system_prompt,
+        get_default_categories,
+    )
+
+    repo_root = Path(__file__).resolve().parent.parent
+    for skill_file in (
+        repo_root / ".agents" / "skills" / "design-taste-frontend" / "SKILL.md",
+        repo_root / ".agents" / "skills" / "taste-copywriting" / "SKILL.md",
+        repo_root / ".agents" / "skills" / "impeccable" / "SKILL.md",
+        repo_root / "DESIGN.md",
+    ):
+        assert skill_file.is_file(), f"Missing skill/design asset: {skill_file}"
+
+    # Verify remade system prompt in both English and Ukrainian
+    cats = get_default_categories()
+    eff_en = build_effective_system_prompt(DEFAULT_SYSTEM_PROMPT, cats, language="English")
+    eff_uk = build_effective_system_prompt(DEFAULT_SYSTEM_PROMPT, cats, language="Ukrainian")
+
+    for prompt_text in (eff_en, eff_uk):
+        assert "Дімон" in prompt_text
+        assert "Даня" in prompt_text
+        assert "Агуша" in prompt_text
+        assert "Gold" in prompt_text and "Silver" in prompt_text and "Bronze" in prompt_text
+
+    assert "Gone, but not forgotten" in eff_en
+    assert "Пішли, але не забуті" in eff_uk
+
+    # Build a realistic chat with nicknamed members + kicked members and run analytics -> LLM payload -> EN/UK PNGs
+    from datetime import datetime, timezone
+
+    db = Database(tmp_path / "e2e.db")
+    chat_id = -100555111
+    db.upsert_chat(chat_id, "Чат Друзів")
+
+    members = [
+        ("u1", "Діма Мавросаус", 5),
+        ("u2", "Данило", 3),
+        ("u3", "Андрій", 2),
+    ]
+    msg_id = 1
+    for uid, name, count in members:
+        for i in range(count):
+            db.save_message(
+                chat_id=chat_id,
+                message_id=msg_id,
+                user_id=uid,
+                user_display_name=name,
+                username=None,
+                text=f"Привіт усім, повідомлення номер {msg_id}",
+                message_type="text",
+                sent_at=datetime(2026, 3, 10 + i, 12, 0, tzinfo=timezone.utc),
+                chat_title="Чат Друзів",
+            )
+            msg_id += 1
+
+    db.save_chat_event(
+        chat_id=chat_id,
+        message_id=900,
+        event_type="kicked",
+        target_name="Андрій",
+        target_user_id="u3",
+        actor_name="Діма Мавросаус",
+        actor_user_id="u1",
+        sent_at=datetime(2026, 6, 1, 15, 0, tzinfo=timezone.utc),
+        chat_title="Чат Друзів",
+    )
+
+    analytics = compute_year_analytics(db, chat_id, year=2026)
+    llm_payload = format_analytics_for_llm(analytics)
+    assert "Дімон" in llm_payload
+    assert "Даня" in llm_payload
+    assert "Агуша" in llm_payload
+    assert "Gone, but not forgotten" in llm_payload
+    assert "🥇" in llm_payload and "🥈" in llm_payload and "🥉" in llm_payload
+
+    for lang, expected_locale in (("English", "en"), ("Ukrainian", "uk")):
+        out_dir = tmp_path / expected_locale
+        cards = generate_infographics(analytics, out_dir, language=lang)
+        assert len(cards) == 4
+        assert all(c["locale"] == expected_locale for c in cards)
+        for c in cards:
+            fp = out_dir / "infographics" / f"{chat_id}_2026" / c["filename"]
+            assert fp.is_file()
+            with Image.open(fp) as im:
+                assert im.size == (1080, 1350)
+                assert im.getpixel((4, 4)) == PAPER_DARK
+
